@@ -9,8 +9,6 @@ from pathlib import Path
 
 from . import scan as S
 
-MAX_RESCANS = 20  # masked whole-file rescans per file before failing closed
-
 
 def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
@@ -281,9 +279,7 @@ def _shadowed(name, before, head, old_findings, clf):
     masked = "".join(masked)
     found = []
     cache = {}  # unchanged paragraphs keep their standalone scores across rescans
-    for _ in range(MAX_RESCANS):
-        if not masked.strip():
-            return found
+    while masked.strip():
         extra, _ = next(S.scan_texts([(name, masked)], clf, paragraph_scores=cache))
         edited_findings = [
             f
@@ -309,6 +305,4 @@ def _shadowed(name, before, head, old_findings, clf):
                 break
         if masked == previous:
             return found
-    # Too many unchanged findings to clear one by one: fail closed.
-    found.append(remaining)
     return found

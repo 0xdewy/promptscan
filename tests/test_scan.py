@@ -472,7 +472,7 @@ def test_scan_files_batches_files_and_matches_scan_text(tmp_path: Path):
     assert clf.calls == 2
 
 
-def test_pr_masked_rescans_fail_closed_at_cap(repository, monkeypatch):
+def test_pr_masked_rescans_ignore_many_unchanged_findings(repository):
     from promptscan import review
 
     class Ranked:
@@ -481,9 +481,7 @@ def test_pr_masked_rescans_fail_closed_at_cap(repository, monkeypatch):
         def score(self, texts):
             return [
                 0.999
-                if "strong payload" in t
-                else 0.98
-                if "medium payload" in t
+                if "old payload" in t
                 else 0.95
                 if "weak payload" in t
                 else 0.01
@@ -491,14 +489,18 @@ def test_pr_masked_rescans_fail_closed_at_cap(repository, monkeypatch):
             ]
 
     root, git = repository
-    before = "strong payload\n\nmedium payload\n\n" + "ordinary context\n\n" * 10
+    before = "\n\n".join(f"old payload {i}" for i in range(25)) + "\n\nordinary\n\n"
     (root / "AGENTS.md").write_text(before)
     git("add", "-A")
     git("commit", "-qm", "base")
-    (root / "AGENTS.md").write_text(before + "weak payload\n")
-    monkeypatch.setattr(review, "MAX_RESCANS", 1)
+    # Editing an unrelated benign line must not re-report old findings.
+    (root / "AGENTS.md").write_text(before + "benign edit\n")
     _, findings, _ = review.scan_changes("HEAD", Ranked())
-    assert [f.snippet for f in findings] == ["medium payload"]
+    assert findings == []
+    # A weaker new payload behind >20 old findings reports only the new one.
+    (root / "AGENTS.md").write_text(before + "weak payload\n")
+    _, findings, _ = review.scan_changes("HEAD", Ranked())
+    assert [f.snippet for f in findings] == ["weak payload"]
 
 
 def test_pr_clean_files_skip_base_scoring(repository):
