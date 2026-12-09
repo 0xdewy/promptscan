@@ -22,7 +22,7 @@ from transformers import (
 from .windows import encode_windows
 
 DEFAULT_REPO = "0xdewy/promptscan"
-DEFAULT_REVISION = "a4ab3dc8d3b84f70ae4c416883b2ba524c39d323"
+DEFAULT_REVISION = "63137cbac3bc1b59d1115bc7c277aae69ed4d97c"
 
 
 class OnnxModel:

@@ -1,4 +1,4 @@
-# Benchmarks: promptscan 0.3.0 and 0.4.0 (unreleased) vs open detectors
+# Benchmarks: promptscan 0.4.0 and 0.3.0 vs open detectors
 
 Measured 2026-12-08/09 on one workstation (AMD Ryzen 9 3900X, NVIDIA RTX 3070 8 GB,
 Python 3.14, PyTorch 2.14, Transformers 5.20, ONNX Runtime 1.32). LLM Guard 0.3.16 ran
@@ -9,8 +9,8 @@ Transformers version.
 
 | Detector | Revision | Weights |
 |---|---|---|
-| promptscan 0.4.0 (unreleased, threshold 0.99805) | local `models/release` (not yet published) | 541 MB |
-| promptscan 0.3.0 (published, threshold 0.99077) | 0.3.0 (`a4ab3dc`) | 541 MB |
+| promptscan 0.4.0 (threshold 0.99805) | 0.4.0 (`63137cb`) | 541 MB |
+| promptscan 0.3.0 (threshold 0.99077) | 0.3.0 (`a4ab3dc`) | 541 MB |
 | promptscan ONNX FP32 (`scripts/export_onnx.py`) | exported from 0.3.0 | 542 MB |
 | `bastionsoft/binary-bastion-prompt-protection-deberta-v3-xsmall-v1` | `3a5bbe0` | 270 MB |
 | `protectai/deberta-v3-base-prompt-injection-v2` | `90c9989` | 704 MB |
@@ -30,8 +30,8 @@ promptscan. "Recall @ 1% FPR" pools all 29,892 rows.
 
 | Scorer | Thr | AUC | Recall @ thr | FPR @ thr | Recall @ 1% FPR | NotInject FPR | ToxicChat FPR |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **promptscan 0.4.0 (unreleased)** | 0.998 | **0.943** | 0.511 | 0.005 | **0.588** | 0.021 | 0.005 |
-| promptscan 0.3.0 (published) | 0.991 | 0.917 | 0.486 | **0.004** | 0.566 | 0.021 | 0.005 |
+| **promptscan 0.4.0** | 0.998 | **0.943** | 0.511 | 0.005 | **0.588** | 0.021 | 0.005 |
+| promptscan 0.3.0 | 0.991 | 0.917 | 0.486 | **0.004** | 0.566 | 0.021 | 0.005 |
 | v2t:promptscan 0.3.0 (truncated) | 0.991 | 0.910 | 0.466 | **0.004** | 0.551 | 0.021 | 0.005 |
 | hfw:bastionsoft (xsmall) | 0.50 | 0.894 | 0.727 | 0.061 | 0.422 | **0.006** | 0.019 |
 | hf:bastionsoft (xsmall) | 0.50 | 0.888 | 0.702 | 0.058 | 0.410 | **0.006** | 0.019 |
@@ -47,7 +47,7 @@ promptscan. "Recall @ 1% FPR" pools all 29,892 rows.
 
 ### Key takeaways and honest limitations
 
-- **False positives and regressions:** promptscan 0.4.0 (unreleased) raises overall AUC
+- **False positives and regressions:** promptscan 0.4.0 raises overall AUC
   to **0.943** (+2.6 over 0.3.0, +4.9 over BastionSoft) and Recall @ 1% FPR to **58.8%**
   (vs 42.2% for BastionSoft and 18.2% for Meta Prompt Guard 2 86M), while keeping 0.0%
   FPR on `xstest` and `orbench_hard`, 0.5% on `toxicchat`, and 2.1% on `notinject`.
