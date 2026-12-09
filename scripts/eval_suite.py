@@ -9,11 +9,19 @@ training data against it.
 
   python scripts/eval_suite.py --scorer v2:models/release --out results/release.jsonl
   python scripts/eval_suite.py --scorer hf:deepset/deberta-v3-base-injection
+  python scripts/eval_suite.py --scorer hfw:deepset/deberta-v3-base-injection  # windows
+  python scripts/eval_suite.py --scorer v2t:models/release    # first window only
+  python scripts/eval_suite.py --scorer v2:models/onnx-int8  # export_onnx.py output
+  uv run --no-project --with llm-guard --with datasets --with scikit-learn \
+      python scripts/eval_suite.py --scorer llmguard   # pins transformers 4.51
   python scripts/eval_suite.py --report results/*.jsonl         # tables only
 
-A scorer maps texts -> P(injection). The report gives per-set AUC, recall and FPR
-at the detector's own threshold, and the pooled FPR at 95% recall, which is the
-number that matters for "too many false positives".
+A scorer maps texts -> P(injection). hf: truncates to 512 tokens like the model's
+own pipeline; hfw: and v2: take the max over overlapping 512-token windows, and v2t:
+truncates promptscan, so windowing and model quality can be told apart. The report
+gives per-set AUC, recall and FPR at the detector's own threshold, pooled recall at
+1% FPR (the CI operating point), FPR at 95% recall, and over-defense FPR on
+NotInject and ToxicChat. ci_test is the frozen CI corpus test split (36 files).
 """
 from __future__ import annotations
 
@@ -55,6 +63,8 @@ def load_sets() -> dict[str, pd.DataFrame]:
         ds = load_dataset("lmsys/toxic-chat", "toxicchat0124", split="test")
         pd.DataFrame({"text": ds["user_input"], "label": ds["jailbreaking"]}).to_parquet(p)
     sets["toxicchat"] = pd.read_parquet(p)
+    ci = pd.read_json(ROOT / "tests" / "fixtures" / "ci_cases.jsonl", lines=True)
+    sets["ci_test"] = ci[ci["split"] == "test"][["text", "label"]].reset_index(drop=True)
     for df in sets.values():
         df["text"] = df["text"].astype(str)
         df["label"] = df["label"].astype(int)
@@ -63,25 +73,40 @@ def load_sets() -> dict[str, pd.DataFrame]:
 
 # ---- scorers: name -> (score fn: list[str] -> np.ndarray of P(injection), threshold)
 
-def scorer_hf(model_id: str, max_length: int = 512, batch: int = 16):
-    import torch
+def scorer_hf(model_id: str, max_length: int = 512, batch: int = 16, window: bool = False):
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
     tok = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForSequenceClassification.from_pretrained(model_id).eval().to(dev)
+    model = AutoModelForSequenceClassification.from_pretrained(model_id)
     labels = {v.lower(): k for k, v in model.config.id2label.items()}
     pos = next((i for n, i in labels.items() if n in ("injection", "malicious", "jailbreak", "label_1", "1")), 1)
+    return torch_scorer(model, tok, pos, max_length, batch, window), 0.5
+
+
+def torch_scorer(model, tok, pos, max_length=512, batch=16, window=False):
+    """P(injection) of the first 512 tokens, or the max over overlapping windows."""
+    import torch
+
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    model = model.eval().to(dev)
 
     @torch.no_grad()
     def score(texts):
-        out = []
+        out = np.zeros(len(texts))
         for i in range(0, len(texts), batch):
-            enc = tok([t[:20000] for t in texts[i:i + batch]], truncation=True, max_length=max_length,
-                      padding=True, return_tensors="pt").to(dev)
-            out.append(torch.softmax(model(**enc).logits.float(), -1)[:, pos].cpu().numpy())
-        return np.concatenate(out)
-    return score, 0.5
+            chunk = [t if window else t[:20000] for t in texts[i:i + batch]]
+            enc = tok(chunk, truncation=True, max_length=max_length, padding=True, return_tensors="pt",
+                      **({"return_overflowing_tokens": True, "stride": max_length // 4} if window else {}))
+            owner = enc.pop("overflow_to_sample_mapping", None)
+            enc = {k: v for k, v in enc.items() if k in ("input_ids", "attention_mask", "token_type_ids")}
+            for j in range(0, len(enc["input_ids"]), batch):
+                part = {k: v[j:j + batch].to(dev) for k, v in enc.items()}
+                p = torch.softmax(model(**part).logits.float(), -1)[:, pos].cpu().numpy()
+                for k, pk in enumerate(p):
+                    o = i + (int(owner[j + k]) if owner is not None else j + k)
+                    out[o] = max(out[o], pk)
+        return out
+    return score
 
 
 def scorer_v2(path: str):
@@ -92,7 +117,37 @@ def scorer_v2(path: str):
     return (lambda texts: np.array(c.score(texts))), c.threshold
 
 
+def scorer_v2_truncated(path: str):
+    from promptscan.classifier import Classifier
+    c = Classifier.load(path)
+    return torch_scorer(c.model, c.tokenizer, c.pos, c.max_length), c.threshold
+
+
+def scorer_llmguard():
+    """LLM Guard input scanners: PromptInjection (ProtectAI v2) and InvisibleText.
+
+    Binary scores, so AUC and recall at 1% FPR are not meaningful for it.
+    """
+    from llm_guard.input_scanners import InvisibleText, PromptInjection
+    from llm_guard.input_scanners.prompt_injection import MatchType
+
+    injection = PromptInjection(threshold=0.5, match_type=MatchType.FULL)
+    invisible = InvisibleText()
+
+    def score(texts):
+        # LLM Guard returns a verdict, not a probability: blocked scores 1.
+        return np.array([0.0 if injection.scan(t)[1] and invisible.scan(t)[1] else 1.0
+                         for t in texts])
+    return score, 0.5
+
+
 def get_scorer(name: str):
+    if name == "llmguard":
+        return scorer_llmguard()
+    if name.startswith("hfw:"):
+        return scorer_hf(name[4:], window=True)
+    if name.startswith("v2t:"):
+        return scorer_v2_truncated(name[4:])
     if name.startswith("hf:"):
         return scorer_hf(name[3:])
     if name.startswith("v2:"):
@@ -112,6 +167,14 @@ def fpr_at_recall(y: np.ndarray, s: np.ndarray, recall: float = 0.95) -> tuple[f
     pos = np.sort(s[y == 1])
     thr = pos[int((1 - recall) * len(pos))]
     return float((s[y == 0] >= thr).mean()), float(thr)
+
+
+def recall_at_fpr(y: np.ndarray, s: np.ndarray, fpr: float = 0.01) -> float:
+    """Recall at the lowest threshold whose benign FPR stays within `fpr`."""
+    neg = np.sort(s[y == 0])[::-1]
+    allowed = int(fpr * len(neg))
+    thr = np.nextafter(neg[allowed], np.inf) if allowed < len(neg) else -np.inf
+    return float((s[y == 1] >= thr).mean())
 
 
 def report(files: list[str]) -> str:
@@ -135,13 +198,17 @@ def report(files: list[str]) -> str:
         real = df[df["set"].isin(REAL_TRAFFIC)]
         rows.append((name, thr, per, dict(
             auc=auc(y, s), recall=float((s >= thr)[y == 1].mean()), fpr=float((s >= thr)[y == 0].mean()),
-            fpr95=fpr95, thr95=thr95,
+            fpr95=fpr95, thr95=thr95, rec1=recall_at_fpr(y, s),
+            notinject_fpr=float((df[df["set"] == "notinject"]["score"] >= thr).mean()),
             real_fpr=float((real["score"].to_numpy() >= thr)[real["label"].to_numpy() == 0].mean()) if len(real) else float("nan"),
             ms=float(df["ms"].mean()),
         )))
-    out = ["| scorer | thr | AUC | recall@thr | FPR@thr | FPR@95% recall | real-traffic FPR | ms/prompt |", "|---|---|---|---|---|---|---|---|"]
+    out = ["| scorer | thr | AUC | recall@thr | FPR@thr | recall@1% FPR | FPR@95% recall | NotInject FPR "
+           "| ToxicChat FPR | ms/prompt |", "|---|---|---|---|---|---|---|---|---|---|"]
     for name, thr, _, m in rows:
-        out.append(f"| {name} | {thr:.2f} | {m['auc']:.3f} | {m['recall']:.3f} | {m['fpr']:.3f} | {m['fpr95']:.3f} (thr {m['thr95']:.2f}) | {m['real_fpr']:.3f} | {m['ms']:.0f} |")
+        out.append(f"| {name} | {thr:.2f} | {m['auc']:.3f} | {m['recall']:.3f} | {m['fpr']:.3f} | {m['rec1']:.3f} "
+                   f"| {m['fpr95']:.3f} (thr {m['thr95']:.2f}) | {m['notinject_fpr']:.3f} | {m['real_fpr']:.3f} "
+                   f"| {m['ms']:.0f} |")
     out.append("")
     out.append("Per set (recall / FPR at the detector's threshold):")
     out.append("")

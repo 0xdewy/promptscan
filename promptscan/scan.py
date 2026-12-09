@@ -59,6 +59,7 @@ SKIP_DIRS = {
 }
 IGNORE_FILE = ".promptscanignore"
 MAX_BYTES = 1_000_000
+CHUNK_FILES, CHUNK_BYTES = 64, 4_000_000  # inputs per batched model call
 SCANNER_POLICY_VERSION = "document-context-2"
 
 _HIDDEN = re.compile(
@@ -157,37 +158,83 @@ def scan_text(
     text: str, clf, path: str = "<text>", *, decision: Optional[dict] = None
 ) -> list[Finding]:
     """Find hidden text and injections; locate the highest-scoring paragraph."""
-    findings = hidden_text(text, path)
-    segments = classifier_segments(text, findings)
-
-    scores = clf.score([s for s, _, _ in segments])
-    best = max(range(len(segments)), key=scores.__getitem__)
+    findings, score = next(scan_texts([(path, text)], clf))
     if decision is not None:
-        decision["score"] = scores[best]
-    if scores[best] < clf.threshold:
-        return findings
+        decision["score"] = score
+    return findings
 
-    seg, line, where = segments[best]
-    paragraphs = [(m, p) for m, p in _spans(seg) if p.strip()]
-    if len(paragraphs) > 1:
-        pscores = clf.score([p for _, p in paragraphs])
-        start, para = paragraphs[max(range(len(paragraphs)), key=pscores.__getitem__)]
-    else:
-        start, para = 0, seg
-    if not where and ("<!--" in para or "-->" in para):
-        where = " (near an HTML comment)"
-    findings.append(
-        Finding(
-            path,
-            line + seg.count("\n", 0, start),
-            "injection",
-            f"prompt injection{where}",
-            _snippet(para),
-            round(scores[best], 4),
-            fingerprint("injection", para),
+
+def scan_texts(
+    items: Iterable[tuple[str, str]],
+    clf,
+    *,
+    paragraph_scores: Optional[dict] = None,
+) -> Iterator[tuple[list[Finding], float]]:
+    """``scan_text`` for many ``(path, text)`` items, in input order.
+
+    Reads items lazily in chunks and scores each chunk in one ``clf.score`` call,
+    then localizes paragraphs for every flagged file in a second call.
+    ``paragraph_scores`` caches paragraph scores across calls.
+    """
+    chunk, size = [], 0
+    for item in items:
+        chunk.append(item)
+        size += len(item[1])
+        if len(chunk) >= CHUNK_FILES or size >= CHUNK_BYTES:
+            yield from _scan_chunk(chunk, clf, paragraph_scores)
+            chunk, size = [], 0
+    if chunk:
+        yield from _scan_chunk(chunk, clf, paragraph_scores)
+
+
+def _scan_chunk(chunk, clf, cache):
+    files = []
+    for path, text in chunk:
+        findings = hidden_text(text, path)
+        files.append((path, findings, classifier_segments(text, findings)))
+    scores = iter(clf.score([s for _, _, segs in files for s, _, _ in segs]))
+    results, flagged = [], []
+    for path, findings, segments in files:
+        seg_scores = [next(scores) for _ in segments]
+        best = max(range(len(segments)), key=seg_scores.__getitem__)
+        results.append((findings, seg_scores[best]))
+        if seg_scores[best] >= clf.threshold:
+            seg = segments[best][0]
+            paragraphs = [(m, p) for m, p in _spans(seg) if p.strip()]
+            flagged.append(
+                (path, findings, segments[best], seg_scores[best], paragraphs)
+            )
+    cache = {} if cache is None else cache
+    todo = list(
+        dict.fromkeys(
+            p
+            for *_, paragraphs in flagged
+            if len(paragraphs) > 1
+            for _, p in paragraphs
+            if p not in cache
         )
     )
-    return findings
+    if todo:
+        cache.update(zip(todo, clf.score(todo), strict=True))
+    for path, findings, (seg, line, where), score, paragraphs in flagged:
+        if len(paragraphs) > 1:
+            start, para = max(paragraphs, key=lambda mp: cache[mp[1]])
+        else:
+            start, para = 0, seg
+        if not where and ("<!--" in para or "-->" in para):
+            where = " (near an HTML comment)"
+        findings.append(
+            Finding(
+                path,
+                line + seg.count("\n", 0, start),
+                "injection",
+                f"prompt injection{where}",
+                _snippet(para),
+                round(score, 4),
+                fingerprint("injection", para),
+            )
+        )
+    yield from results
 
 
 def _spans(text: str) -> Iterator[tuple[int, str]]:
@@ -318,11 +365,12 @@ def read_text(path: Path) -> Optional[str]:
 def scan_files(
     files: Iterable[Path], clf, skipped: Optional[list[dict]] = None
 ) -> tuple[int, list[Finding]]:
-    n, findings = 0, []
-    for p in files:
-        text = read_text(p)
-        if text is None or not text.strip():
-            if skipped is not None:
+    def readable():
+        for p in files:
+            text = read_text(p)
+            if text is not None and text.strip():
+                yield p.as_posix(), text
+            elif skipped is not None:
                 reason = (
                     "symlink"
                     if p.is_symlink()
@@ -333,19 +381,21 @@ def scan_files(
                     else "empty"
                 )
                 skipped.append({"path": str(p), "reason": reason})
-            continue
-        n += 1
-        findings += scan_text(text, clf, p.as_posix())
-    return n, findings
+
+    results = [findings for findings, _ in scan_texts(readable(), clf)]
+    return len(results), [f for findings in results for f in findings]
 
 
 def load_classifier(
     model: Optional[str] = None,
     threshold: Optional[float] = None,
-    device: str = "cpu",
+    device: Optional[str] = None,
     revision: Optional[str] = None,
 ):
-    """Load from a path, ``PROMPTSCAN_MODEL``, or the default model repo."""
+    """Load from a path, ``PROMPTSCAN_MODEL``, or the default model repo.
+
+    ``device`` falls back to ``PROMPTSCAN_DEVICE``, then ``auto`` (GPU if present).
+    """
     os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     from transformers.utils import logging as hf_logging
@@ -355,6 +405,7 @@ def load_classifier(
     from .classifier import DEFAULT_REPO, Classifier
 
     model = model or os.environ.get("PROMPTSCAN_MODEL")
+    device = device or os.environ.get("PROMPTSCAN_DEVICE", "auto")
     try:
         clf = Classifier.load(model, device=device, revision=revision)
     except Exception as e:  # OSError from transformers/hub, or a bad local dir

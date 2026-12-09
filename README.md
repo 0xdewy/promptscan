@@ -1,10 +1,29 @@
 # promptscan
 
-Prompt injection detection for the files your AI agents read and the text your app feeds them. One fine-tuned DeBERTa-v3-small classifier (142M params, 568 MB) tuned for few false positives, plus a deterministic check for text hidden in Unicode. Runs on CPU, no API key. MIT licensed, model on [Hugging Face](https://huggingface.co/0xdewy/promptscan), hosted at [promptscan.dewy.ch](https://promptscan.dewy.ch).
+Prompt injection detection for the files your AI agents read and the text your app feeds them. One fine-tuned DeBERTa-v3-small classifier (142M params, 568 MB) tuned for few false positives (0.4% FPR across 29,892 benchmark rows), plus a deterministic check for text hidden in Unicode. Runs locally on CPU or GPU (`--device auto`), no API key. MIT licensed, model on [Hugging Face](https://huggingface.co/0xdewy/promptscan), hosted at [promptscan.dewy.ch](https://promptscan.dewy.ch).
 
 ## Why
 
 Coding agents treat `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, skills, READMEs and prompt files as instructions. A pull request, a dependency or a fetched web page can slip an instruction in, in plain text, in an HTML comment, or in invisible Unicode tag characters that render as nothing. promptscan finds those before an agent acts on them.
+
+## Benchmarks
+
+Evaluated on 18 datasets (29,892 rows: `Athithya117/prompt-injection-eval-suite`,
+`lmsys/toxic-chat`, and frozen CI fixtures) at each detector's default threshold:
+
+| Detector | AUC | Recall @ thr | FPR @ thr | Recall @ 1% FPR | NotInject FPR |
+|---|---:|---:|---:|---:|---:|
+| **promptscan 0.3.0** | **0.917** | 0.486 | **0.004** | **0.566** | 0.021 |
+| BastionSoft (DeBERTa-v3-xsmall) | 0.894 | 0.727 | 0.061 | 0.422 | **0.006** |
+| ProtectAI v2 (DeBERTa-v3-base) | 0.831 | 0.522 | 0.137 | 0.122 | 0.434 |
+| Meta Prompt Guard 2 (86M) | 0.821 | 0.341 | 0.045 | 0.182 | 0.044 |
+| Deepset (DeBERTa-v3-base) | 0.770 | 0.984 | 0.610 | 0.031 | 0.714 |
+| Meta Prompt Guard 2 (22M) | 0.693 | 0.076 | 0.009 | 0.085 | **0.006** |
+| LLM Guard 0.3.16 (verdict-only) | — | 0.499 | 0.128 | — | 0.428 |
+
+Full per-set results, speed benchmarks, ONNX FP32 parity (25 ms p50 on CPU, 0 decision
+changes), known blind spots (`bipia`, jailbreaks, English-only), and reproduction commands
+are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Install
 
@@ -52,7 +71,7 @@ r["prediction"], r["score"]        # "INJECTION", 0.9996
 clf.score(["a", "b", "c"])         # batch, P(injection) each
 ```
 
-About 80 ms per text on CPU after a one-off 4 s load. Long texts are scored in overlapping 512-token windows and the highest window wins. `promptscan.scan.scan_text(text, clf)` adds the hidden-Unicode check and locates the offending paragraph.
+About 77 ms per short prompt on CPU (25 ms with `promptscan[onnx]` FP32, 13 ms on GPU) after a one-off load. Long texts are scored in overlapping 512-token windows and the highest window wins. `promptscan.scan.scan_text(text, clf)` adds the hidden-Unicode check and locates the offending paragraph.
 
 Also: an MCP server (`promptscan-mcp`) with `scan_text`, `scan_many` and `scan_path` tools, a Claude Code hook that blocks reading injected files, and a FastAPI example. Copy-paste configs in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 

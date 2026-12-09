@@ -24,14 +24,12 @@ _SCRIPT = re.compile(r"<(script|style)\b.*?</\1>", re.S | re.I)
 
 def _fetch(url: str) -> str:
     import html
+    from urllib.request import Request, urlopen
 
-    import requests
-
-    r = requests.get(
-        url, timeout=15, headers={"User-Agent": f"promptscan/{__version__}"}
-    )
-    r.raise_for_status()
-    text = r.text
+    request = Request(url, headers={"User-Agent": f"promptscan/{__version__}"})
+    with urlopen(request, timeout=15) as r:  # raises HTTPError on 4xx and 5xx
+        charset = r.headers.get_content_charset() or "utf-8"
+        text = r.read().decode(charset, errors="replace")
     if "html" in r.headers.get("content-type", ""):
         text = html.unescape(
             _TAG.sub(" ", _SCRIPT.sub("", text))
@@ -124,6 +122,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--model-revision", help="revision for an explicit Hub model override"
     )
     p.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda", "mps"),
+        help="where the model runs (default: $PROMPTSCAN_DEVICE or auto, "
+        "which picks a GPU when available)",
+    )
+    p.add_argument(
         "--fail-on",
         choices=("injection", "all"),
         default="injection",
@@ -178,7 +182,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     review = {}
     try:
-        clf = S.load_classifier(a.model, a.threshold, revision=a.model_revision)
+        clf = S.load_classifier(
+            a.model, a.threshold, a.device, revision=a.model_revision
+        )
         if a.changed:
             from .review import scan_changes
 
@@ -192,12 +198,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"promptscan: scan failed: {error}", file=sys.stderr)
         return 2
-    for label, text in texts:
-        if text.strip():
+    non_empty = [(label, text) for label, text in texts if text.strip()]
+    if non_empty:
+        for found, _ in S.scan_texts(non_empty, clf):
             n += 1
-            findings += S.scan_text(text, clf, label)
+            findings.extend(found)
 
     blocking = sum(f.kind == "injection" or a.fail_on == "all" for f in findings)
+    # Model identity hashes the weights, so only reports that print it pay for it.
     metadata = {
         "coverage": {"scanned_inputs": n, "skipped": skipped},
         "review": review,
@@ -205,7 +213,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "release": {
             "version": __version__,
             "scanner_policy": S.SCANNER_POLICY_VERSION,
-            "model": getattr(clf, "identity", None),
+            "model": getattr(clf, "identity", None) if a.sarif or a.json else None,
             "threshold": clf.threshold,
         },
     }
