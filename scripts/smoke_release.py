@@ -26,8 +26,8 @@ def cli(path, expected, *extra):
     )
     assert result.returncode == expected, (result.returncode, result.stderr)
     data = json.loads(result.stdout)
-    assert data["release"]["version"] == "0.3.0", data
-    assert data["release"]["threshold"] == 0.99077, data
+    assert data["release"]["version"] == "0.4.0", data
+    assert round(data["release"]["threshold"], 5) == 0.99805, data
     assert data["release"]["model"]["revision"] == DEFAULT_REVISION, data
     return data
 
@@ -80,7 +80,7 @@ async def main():
                         ]
                         payload = payload[1]
                     assert payload["findings"], payload
-                    assert payload["threshold"] == 0.99077, payload
+                    assert round(payload["threshold"], 5) == 0.99805, payload
                     assert payload["model"]["revision"] == DEFAULT_REVISION, payload
         print(f"promptscan {__version__}: CLI, SARIF and all three MCP tools passed")
         print(f"model revision: {DEFAULT_REVISION}")

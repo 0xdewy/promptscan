@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = VERSION = "0.3.0"
+__version__ = VERSION = "0.4.0"
 
 __all__ = ["__version__", "VERSION", "Classifier"]
 
