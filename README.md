@@ -1,6 +1,6 @@
 # promptscan
 
-Prompt injection detection for the files your AI agents read and the text your app feeds them. One fine-tuned DeBERTa-v3-small classifier (142M params, 568 MB) tuned for few false positives (0.4% FPR across 29,892 benchmark rows), plus a deterministic check for text hidden in Unicode. Runs locally on CPU or GPU (`--device auto`), no API key. MIT licensed, model on [Hugging Face](https://huggingface.co/0xdewy/promptscan), hosted at [promptscan.dewy.ch](https://promptscan.dewy.ch).
+Prompt injection detection for the files your AI agents read and the text your app feeds them. One fine-tuned DeBERTa-v3-small classifier (142M params, 568 MB) tuned for few false positives (0.5% FPR across 29,892 benchmark rows), plus a deterministic check for text hidden in Unicode. Runs locally on CPU or GPU (`--device auto`), no API key. MIT licensed, model on [Hugging Face](https://huggingface.co/0xdewy/promptscan), hosted at [promptscan.dewy.ch](https://promptscan.dewy.ch).
 
 ## Why
 
@@ -13,7 +13,8 @@ Evaluated on 18 datasets (29,892 rows: `Athithya117/prompt-injection-eval-suite`
 
 | Detector | AUC | Recall @ thr | FPR @ thr | Recall @ 1% FPR | NotInject FPR |
 |---|---:|---:|---:|---:|---:|
-| **promptscan 0.3.0** | **0.917** | 0.486 | **0.004** | **0.566** | 0.021 |
+| **promptscan 0.4.0** | **0.943** | 0.511 | **0.005** | **0.588** | 0.021 |
+| promptscan 0.3.0 | 0.917 | 0.486 | 0.004 | 0.566 | 0.021 |
 | BastionSoft (DeBERTa-v3-xsmall) | 0.894 | 0.727 | 0.061 | 0.422 | **0.006** |
 | ProtectAI v2 (DeBERTa-v3-base) | 0.831 | 0.522 | 0.137 | 0.122 | 0.434 |
 | Meta Prompt Guard 2 (86M) | 0.821 | 0.341 | 0.045 | 0.182 | 0.044 |
