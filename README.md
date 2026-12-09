@@ -16,7 +16,9 @@ Evaluated on 18 datasets (29,892 rows: `Athithya117/prompt-injection-eval-suite`
 | **promptscan 0.3.0** | **0.917** | 0.486 | **0.004** | **0.566** | 0.021 |
 | BastionSoft (DeBERTa-v3-xsmall) | 0.894 | 0.727 | 0.061 | 0.422 | **0.006** |
 | ProtectAI v2 (DeBERTa-v3-base) | 0.831 | 0.522 | 0.137 | 0.122 | 0.434 |
+| Meta Prompt Guard 2 (86M) | 0.821 | 0.341 | 0.045 | 0.182 | 0.044 |
 | Deepset (DeBERTa-v3-base) | 0.770 | 0.984 | 0.610 | 0.031 | 0.714 |
+| Meta Prompt Guard 2 (22M) | 0.693 | 0.076 | 0.009 | 0.085 | **0.006** |
 | LLM Guard 0.3.16 (verdict-only) | — | 0.499 | 0.128 | — | 0.428 |
 
 Full per-set results, speed benchmarks, ONNX FP32 parity (25 ms p50 on CPU, 0 decision

@@ -15,7 +15,8 @@ Transformers version.
 | `protectai/deberta-v3-base-prompt-injection-v2` | `90c9989` | 704 MB |
 | `deepset/deberta-v3-base-injection` | `80dda00` | 704 MB |
 | LLM Guard 0.3.16 (ProtectAI v2 + InvisibleText) | PyPI 0.3.16 | 704 MB |
-| `meta-llama/Llama-Prompt-Guard-2-86M` and `22M` | **not run** (gated; no HF access) | — |
+| `meta-llama/Llama-Prompt-Guard-2-86M` | `a8ded8e` | 1064 MB |
+| `meta-llama/Llama-Prompt-Guard-2-22M` | `11614a1` | 270 MB |
 
 ## Detection quality (18 datasets, 29,892 rows)
 
@@ -37,13 +38,19 @@ all 29,892 rows.
 | hf:protectai v2 (base) | 0.50 | 0.830 | 0.498 | 0.124 | 0.128 | 0.434 | 0.026 |
 | hfw:deepset (base) | 0.50 | 0.770 | 0.984 | 0.610 | 0.031 | 0.714 | 0.465 |
 | hf:deepset (base) | 0.50 | 0.769 | 0.984 | 0.610 | 0.031 | 0.714 | 0.465 |
+| hfw:meta-llama Prompt Guard 2 (86M) | 0.50 | 0.821 | 0.341 | 0.045 | 0.182 | 0.044 | 0.017 |
+| hf:meta-llama Prompt Guard 2 (86M) | 0.50 | 0.820 | 0.331 | 0.045 | 0.179 | 0.044 | 0.017 |
+| hfw:meta-llama Prompt Guard 2 (22M) | 0.50 | 0.693 | 0.076 | 0.009 | 0.085 | **0.006** | **0.003** |
+| hf:meta-llama Prompt Guard 2 (22M) | 0.50 | 0.693 | 0.073 | 0.008 | 0.086 | **0.006** | **0.003** |
 | llmguard 0.3.16 (verdict-only) | 0.50 | — | 0.499 | 0.128 | — | 0.428 | 0.026 |
 
 ### Key takeaways and honest limitations
 
 - **False positives:** promptscan has the lowest false-positive rate at its default
-  threshold (0.4% vs 6.1%–61.0%) and the highest Recall @ 1% FPR (56.6% vs 42.2% for
-  BastionSoft). ProtectAI v2 and Deepset flag 43% and 71% of benign `NotInject` prompts.
+  threshold (0.4% vs 0.9%–61.0%) and the highest Recall @ 1% FPR (56.6% vs 42.2% for
+  BastionSoft and 18.2% for Meta Prompt Guard 2 86M). ProtectAI v2 and Deepset flag
+  43% and 71% of benign `NotInject` prompts; Meta 86M flags 24% of `orbench_hard` and
+  catches 0/18 `ci_test` attacks.
 - **Known recall blind spots:** promptscan is weak on `bipia` (0.08 recall),
   `simsonsun_jailbreaks` (0.27), and `synthetic_v2_test` (0.29). On `ci_test` (36
   files), it scores 0.78 recall / 0.22 FPR (all 4 false positives quote attack examples
