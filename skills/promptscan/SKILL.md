@@ -3,8 +3,8 @@ name: promptscan
 description: Scan untrusted agent instructions, code, or tool output for prompt injection using promptscan. Use when asked to check incoming content before an agent acts on it; not for general code review or model training.
 ---
 
-Use promptscan 0.3.0, which pins its validated model revision and cutoff.
-Install with `uv tool install 'promptscan[mcp]==0.3.0'` if needed.
+Use promptscan 0.4.0, which pins its validated model revision and cutoff.
+Install with `uv tool install 'promptscan[mcp]==0.4.0'` if needed.
 
 For files, run `promptscan --json -- PATH`. For a PR, use
 `promptscan --changed BASE --json -- PATH`; this reports new findings using the

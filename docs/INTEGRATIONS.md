@@ -71,6 +71,16 @@ repos:
       - id: promptscan
 ```
 
+## Docker
+
+The container image bundles CPU PyTorch and the pinned model, so it runs offline with no Python setup:
+
+```bash
+docker run --rm --network=none -v "$PWD:/work" -w /work ghcr.io/0xdewy/promptscan .
+```
+
+Pass any CLI flags after the image name (for example `--sarif promptscan.sarif` or `--changed origin/main`).
+
 ## Command line
 
 ```bash
@@ -142,7 +152,7 @@ pages, retrieved documents, emails, issue comments.
 ## MCP server (Claude Code, Claude Desktop, Cursor)
 
 ```bash
-pip install 'promptscan[mcp]==0.3.0'
+pip install 'promptscan[mcp]==0.4.0'
 ```
 
 ```json
@@ -152,7 +162,7 @@ pip install 'promptscan[mcp]==0.3.0'
 For a version-pinned launch without a global install:
 
 ```json
-{"mcpServers": {"promptscan": {"command": "uvx", "args": ["--from", "promptscan[mcp]==0.3.0", "promptscan-mcp"]}}}
+{"mcpServers": {"promptscan": {"command": "uvx", "args": ["--from", "promptscan[mcp]==0.4.0", "promptscan-mcp"]}}}
 ```
 
 Tools: `scan_text(text)`, `scan_many(texts)`, `scan_path(path)`. Text results return
@@ -198,4 +208,4 @@ curl -X POST https://promptscan.dewy.ch/api/v1/predict \
 The [promptscan skill](../skills/promptscan/SKILL.md) covers CLI and MCP usage,
 coverage checks, and interpreting findings. Copy `skills/promptscan` into your
 agent’s skill directory (for example `~/.codex/skills/`). It uses the same pinned
-0.3.0 package and model as CI and MCP.
+0.4.0 package and model as CI and MCP.

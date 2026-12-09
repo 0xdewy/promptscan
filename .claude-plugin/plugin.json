@@ -1,6 +1,6 @@
 {
   "name": "promptscan",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Scan untrusted agent files and tool output for prompt injection with a local English classifier.",
   "author": {
     "name": "0xdewy"
@@ -24,7 +24,7 @@
         "--with",
         "torch==2.15.0",
         "--from",
-        "promptscan[mcp]==0.3.0",
+        "promptscan[mcp]==0.4.0",
         "promptscan-mcp"
       ]
     }

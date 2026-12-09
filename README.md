@@ -28,9 +28,18 @@ are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Install
 
-    pip install promptscan        # or: uv tool install promptscan / pipx install promptscan
+```bash
+uvx promptscan .                          # zero-install one-liner
+pip install promptscan                    # or: uv tool install promptscan / pipx install promptscan
+```
 
-The model downloads from Hugging Face on first run.
+On Linux CPU machines, pass `--extra-index-url https://download.pytorch.org/whl/cpu` to skip the 2.5 GB CUDA download. The model downloads from Hugging Face on first run.
+
+Without Python (model baked in, runs offline):
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/0xdewy/promptscan .
+```
 
 ## Scan a repo
 
@@ -85,7 +94,7 @@ Requires `uv` and Python 3.11 or later. Install the skill and local MCP server:
 /plugin install promptscan@promptscan-plugins
 ```
 
-The plugin launches pinned `promptscan[mcp]==0.3.0` through `uvx`, using the official
+The plugin launches pinned `promptscan[mcp]==0.4.0` through `uvx`, using the official
 PyTorch CPU index to avoid downloading CUDA libraries. First use
 requires internet access to download Python dependencies and the 568 MB model;
 allow several GB for dependencies and cache. Scanning runs locally and does not
