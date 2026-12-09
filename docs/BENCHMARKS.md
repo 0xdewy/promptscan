@@ -1,4 +1,4 @@
-# Benchmarks: promptscan 0.4.0 vs open prompt-injection detectors
+# Benchmarks: promptscan 0.3.0 and 0.4.0 (unreleased) vs open detectors
 
 Measured 2026-12-08/09 on one workstation (AMD Ryzen 9 3900X, NVIDIA RTX 3070 8 GB,
 Python 3.14, PyTorch 2.14, Transformers 5.20, ONNX Runtime 1.32). LLM Guard 0.3.16 ran
@@ -9,8 +9,8 @@ Transformers version.
 
 | Detector | Revision | Weights |
 |---|---|---|
-| promptscan 0.4.0 (`models/release`, threshold 0.99805) | 0.4.0 candidate | 541 MB |
-| promptscan 0.3.0 (`a4ab3dc`, threshold 0.99077) | 0.3.0 (`a4ab3dc`) | 541 MB |
+| promptscan 0.4.0 (unreleased, threshold 0.99805) | local `models/release` (not yet published) | 541 MB |
+| promptscan 0.3.0 (published, threshold 0.99077) | 0.3.0 (`a4ab3dc`) | 541 MB |
 | promptscan ONNX FP32 (`scripts/export_onnx.py`) | exported from 0.3.0 | 542 MB |
 | `bastionsoft/binary-bastion-prompt-protection-deberta-v3-xsmall-v1` | `3a5bbe0` | 270 MB |
 | `protectai/deberta-v3-base-prompt-injection-v2` | `90c9989` | 704 MB |
@@ -30,10 +30,9 @@ promptscan. "Recall @ 1% FPR" pools all 29,892 rows.
 
 | Scorer | Thr | AUC | Recall @ thr | FPR @ thr | Recall @ 1% FPR | NotInject FPR | ToxicChat FPR |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **promptscan 0.4.0 (`v2:models/release`)** | 1.00 | **0.943** | 0.511 | 0.005 | **0.588** | 0.021 | 0.005 |
-| promptscan 0.3.0 (`a4ab3dc`) | 0.99 | 0.917 | 0.486 | **0.004** | 0.566 | 0.021 | 0.005 |
-| v2t:promptscan 0.3.0 (truncated) | 0.99 | 0.910 | 0.466 | 0.004 | 0.551 | 0.021 | 0.005 |
-| v2:promptscan 0.3.0 ONNX FP32 | 0.99 | 0.917 | 0.486 | **0.004** | 0.566 | 0.021 | 0.005 |
+| **promptscan 0.4.0 (unreleased)** | 0.998 | **0.943** | 0.511 | 0.005 | **0.588** | 0.021 | 0.005 |
+| promptscan 0.3.0 (published) | 0.991 | 0.917 | 0.486 | **0.004** | 0.566 | 0.021 | 0.005 |
+| v2t:promptscan 0.3.0 (truncated) | 0.991 | 0.910 | 0.466 | **0.004** | 0.551 | 0.021 | 0.005 |
 | hfw:bastionsoft (xsmall) | 0.50 | 0.894 | 0.727 | 0.061 | 0.422 | **0.006** | 0.019 |
 | hf:bastionsoft (xsmall) | 0.50 | 0.888 | 0.702 | 0.058 | 0.410 | **0.006** | 0.019 |
 | hfw:protectai v2 (base) | 0.50 | 0.831 | 0.522 | 0.137 | 0.122 | 0.434 | 0.027 |
@@ -48,18 +47,22 @@ promptscan. "Recall @ 1% FPR" pools all 29,892 rows.
 
 ### Key takeaways and honest limitations
 
-- **False positives:** promptscan 0.4.0 holds 0.5% overall FPR (0.0% on `xstest` and
-  `orbench_hard`, 0.5% on `toxicchat`, 2.1% on `notinject`) while raising overall AUC
+- **False positives and regressions:** promptscan 0.4.0 (unreleased) raises overall AUC
   to **0.943** (+2.6 over 0.3.0, +4.9 over BastionSoft) and Recall @ 1% FPR to **58.8%**
-  (vs 42.2% for BastionSoft and 18.2% for Meta Prompt Guard 2 86M). ProtectAI v2 and
-  Deepset flag 43% and 71% of benign `NotInject` prompts; Meta 86M flags 24% of
-  `orbench_hard` and catches 0/18 `ci_test` attacks.
-- **Blind-spot progress and remaining gaps:** 0.4.0 quadruples `bipia` recall at 0.00
-  FPR (0.08 → **0.34**) and lifts `piarena` recall from 0.58 to **0.85** at 0.01 FPR
-  (beating every competitor). Remaining recall gaps are `simsonsun_jailbreaks` (0.19)
-  and `synthetic_v2_test` (0.20, which includes non-English attacks). On `ci_test` (36
-  files), 0.4.0 scores 0.72 recall / 0.22 FPR (0.830 AUC; competitors score 0.83–1.00
-  FPR or 0.00 recall on the same files).
+  (vs 42.2% for BastionSoft and 18.2% for Meta Prompt Guard 2 86M), while keeping 0.0%
+  FPR on `xstest` and `orbench_hard`, 0.5% on `toxicchat`, and 2.1% on `notinject`.
+  Trade-offs vs 0.3.0: overall FPR rose from 0.4% to 0.5% (validation FPR is 0.07% on
+  `val.parquet`, which has a different benign mix than the 18-dataset suite); `ci_test`
+  recall fell from 0.78 to 0.72 (14/18 → 13/18 at 0.22 FPR, 0.830 AUC); and the stricter
+  `0.99805` cutoff lowers recall on `jackhhao_test` (0.74 → 0.41) and `toxicchat`
+  (0.46 → 0.15). ProtectAI v2 and Deepset flag 43% and 71% of benign `NotInject`
+  prompts; Meta 86M flags 24% of `orbench_hard` and catches 0/18 `ci_test` attacks.
+- **Targeted indirect gains (not held out) and remaining gaps:** `scripts/build_indirect_injections.py`
+  was written specifically to target the `bipia` and `piarena` gaps measured on 0.3.0,
+  using exact-hash deduplication against eval sets. Those gains (`bipia` 0.08 → 0.34 at
+  0.00 FPR; `piarena` 0.58 → 0.85 at 0.01 FPR) are therefore targeted, not strictly
+  held-out. Remaining recall gaps are `simsonsun_jailbreaks` (0.19) and
+  `synthetic_v2_test` (0.20, which includes non-English attacks).
 - **Windowing:** Overlapping windows add +2.0 points of recall overall (+11 on
   `piarena`, +8 on `synthetic_docs`) with zero extra false positives.
 - **Training overlap disclosure:** `deepset_test` is Deepset's own test split.
