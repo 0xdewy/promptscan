@@ -168,11 +168,17 @@ def test_onnx_preferred_on_cpu_but_not_over_gpu_safetensors(tmp_path, monkeypatc
     assert clf_gpu.device == "cuda"
     assert used[-1] == ("pt",)
 
-    # ONNX-only directory falls back to CPU ONNX even when GPU is requested.
+    # ONNX-only directory falls back to CPU ONNX on device="auto"...
     (tmp_path / "model.safetensors").unlink()
-    clf_only = C.Classifier.load(str(tmp_path), device="cuda")
+    clf_only = C.Classifier.load(str(tmp_path), device="auto")
     assert clf_only.device == "cpu"
     assert used[-1] == ("onnx", "model.onnx")
+
+    # ...but rejects an explicit non-CPU device instead of silently ignoring it.
+    import pytest
+
+    with pytest.raises(ValueError, match="CPU only"):
+        C.Classifier.load(str(tmp_path), device="cuda")
 
 
 def test_local_identity_hashes_lazily_on_first_access(tmp_path, monkeypatch):

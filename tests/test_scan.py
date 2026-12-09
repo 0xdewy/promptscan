@@ -553,3 +553,37 @@ def test_package_lazy_import_unknown_attr():
     assert out.strip() == "False"
     with pytest.raises(AttributeError):
         _ = promptscan.NoSuchSymbol
+
+
+def test_blobs_falls_back_on_eof_without_hanging(repository, monkeypatch):
+    import io
+
+    from promptscan import review
+
+    root, git = repository
+    (root / "note.md").write_text("hello from base\n")
+    git("add", "note.md")
+    git("commit", "-qm", "base")
+
+    class ExitedProc:
+        stdin = io.BytesIO()
+        stdout = io.BytesIO(b"")  # immediate EOF, like git < 2.38 rejecting -Z
+
+        def wait(self):
+            return 129
+
+    real_popen = review.subprocess.Popen
+    monkeypatch.setattr(
+        review.subprocess,
+        "Popen",
+        lambda cmd, *a, **k: ExitedProc()
+        if "--batch-command" in cmd
+        else real_popen(cmd, *a, **k),
+    )
+    blobs = review.Blobs()
+    try:
+        assert blobs.text("HEAD", "note.md") == "hello from base\n"
+        assert blobs.proc is None
+        assert blobs.text("HEAD", "missing.md") is None
+    finally:
+        blobs.close()

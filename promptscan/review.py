@@ -16,36 +16,84 @@ def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
+def _base_text(commit: str, path: str) -> str | None:
+    spec = f"{commit}:{path}"
+    try:
+        if int(git("cat-file", "-s", spec)) > S.MAX_BYTES:
+            return None
+        data = git("show", spec)
+    except subprocess.CalledProcessError:
+        return None
+    return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+
+
 class Blobs:
     """Read files from git objects through one ``git cat-file`` process."""
 
     def __init__(self):
-        self.proc = subprocess.Popen(
+        self.proc: subprocess.Popen | None = subprocess.Popen(
             ["git", "cat-file", "--batch-command", "-Z"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
+
+    def _read_header(self) -> bytes | None:
+        buf = bytearray()
+        while chunk := self.proc.stdout.read(1):
+            if chunk == b"\0":
+                return bytes(buf)
+            buf.extend(chunk)
+        return None
 
     def _ask(self, command: str, spec: str) -> list[bytes] | None:
         line = f"{command} {spec}\0".encode("utf-8", "surrogateescape")
-        self.proc.stdin.write(line)
-        self.proc.stdin.flush()
-        header = b"".join(iter(lambda: self.proc.stdout.read(1), b"\0")).split()
+        try:
+            self.proc.stdin.write(line)
+            self.proc.stdin.flush()
+        except OSError:
+            self.close()
+            raise
+        raw = self._read_header()
+        if raw is None:
+            self.close()
+            raise OSError("git cat-file exited unexpectedly")
+        header = raw.split()
         return header if len(header) == 3 and header[2].isdigit() else None
 
     def text(self, commit: str, path: str) -> str | None:
         """File contents at ``commit``, or None for missing, binary or oversized."""
+        if self.proc is None:
+            return _base_text(commit, path)
         spec = f"{commit}:{path}"
-        info = self._ask("info", spec)
-        if info is None or info[1] != b"blob" or int(info[2]) > S.MAX_BYTES:
-            return None
-        size = int(self._ask("contents", spec)[2])
-        data = self.proc.stdout.read(size + 1)[:-1]
+        try:
+            info = self._ask("info", spec)
+            if info is None or info[1] != b"blob" or int(info[2]) > S.MAX_BYTES:
+                return None
+            contents = self._ask("contents", spec)
+            if contents is None:
+                return None
+            size = int(contents[2])
+            data = self.proc.stdout.read(size + 1)
+            if len(data) < size + 1:
+                self.close()
+                return _base_text(commit, path)
+        except OSError:
+            return _base_text(commit, path)
+        data = data[:-1]
         return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
 
     def close(self):
-        self.proc.stdin.close()
-        self.proc.wait()
+        if self.proc is None:
+            return
+        proc, self.proc = self.proc, None
+        for stream in (proc.stdin, proc.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        proc.wait()
 
 
 def key(finding):

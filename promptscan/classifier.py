@@ -92,6 +92,7 @@ class Classifier:
         revision: str | None = None,
     ) -> "Classifier":
         path = path or DEFAULT_REPO
+        requested = device
         if device == "auto":
             device = (
                 "cuda"
@@ -112,6 +113,11 @@ class Classifier:
             and (device == "cpu" or not has_safetensors)
         )
         if use_onnx:
+            if requested not in ("auto", "cpu"):
+                raise ValueError(
+                    f"ONNX model in {path} supports CPU only "
+                    f"(requested device {requested!r})"
+                )
             config = AutoConfig.from_pretrained(path, trust_remote_code=False)
             model = OnnxModel(onnx, config)
             device = "cpu"
