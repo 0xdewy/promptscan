@@ -87,7 +87,9 @@ cat untrusted.txt | promptscan -
 
 `--threshold 0.5` lowers the bar (more recall, more false positives); the model ships with a
 threshold tuned for low false positives. `--model DIR` or `PROMPTSCAN_MODEL=DIR` uses a local
-model.
+model. `--device` (`auto`, `cpu`, `cuda`, `mps`) or `PROMPTSCAN_DEVICE` selects where the
+model runs (`auto` uses a GPU when available). Install `promptscan[onnx]` to run a local
+FP32 `model.onnx` on CPU through ONNX Runtime.
 
 ## Runtime guard in your app
 

@@ -17,20 +17,25 @@ def _classifier():
     return _clf
 
 
-def _result(text: str, label: str = "<text>") -> Dict[str, Any]:
+def _result(text: str) -> Dict[str, Any]:
+    return _results([text])[0]
+
+
+def _results(texts: List[str]) -> List[Dict[str, Any]]:
     clf = _classifier()
-    decision = {}
-    findings = S.scan_text(text, clf, label, decision=decision)
-    return {
-        "prediction": "INJECTION"
-        if any(f.kind == "injection" for f in findings)
-        else "SAFE",
-        "score": decision["score"],
-        "threshold": clf.threshold,
-        "findings": [asdict(f) | {"level": f.level} for f in findings],
-        "model": getattr(clf, "identity", None),
-        "scanner_policy": S.SCANNER_POLICY_VERSION,
-    }
+    return [
+        {
+            "prediction": "INJECTION"
+            if any(f.kind == "injection" for f in findings)
+            else "SAFE",
+            "score": score,
+            "threshold": clf.threshold,
+            "findings": [asdict(f) | {"level": f.level} for f in findings],
+            "model": getattr(clf, "identity", None),
+            "scanner_policy": S.SCANNER_POLICY_VERSION,
+        }
+        for findings, score in S.scan_texts((("<text>", t) for t in texts), clf)
+    ]
 
 
 def main() -> None:
@@ -59,7 +64,7 @@ def main() -> None:
     @server.tool()
     def scan_many(texts: List[str]) -> List[Dict[str, Any]]:
         """scan_text for several texts, in input order."""
-        return [_result(t) for t in texts]
+        return _results(texts)
 
     @server.tool()
     def scan_path(path: str) -> Dict[str, Any]:

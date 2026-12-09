@@ -4,25 +4,48 @@ from __future__ import annotations
 
 import difflib
 import subprocess
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from . import scan as S
+
+MAX_RESCANS = 20  # masked whole-file rescans per file before failing closed
 
 
 def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
-def base_text(commit: str, path: str) -> str | None:
-    spec = f"{commit}:{path}"
-    try:
-        if int(git("cat-file", "-s", spec)) > S.MAX_BYTES:
+class Blobs:
+    """Read files from git objects through one ``git cat-file`` process."""
+
+    def __init__(self):
+        self.proc = subprocess.Popen(
+            ["git", "cat-file", "--batch-command", "-Z"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+
+    def _ask(self, command: str, spec: str) -> list[bytes] | None:
+        line = f"{command} {spec}\0".encode("utf-8", "surrogateescape")
+        self.proc.stdin.write(line)
+        self.proc.stdin.flush()
+        header = b"".join(iter(lambda: self.proc.stdout.read(1), b"\0")).split()
+        return header if len(header) == 3 and header[2].isdigit() else None
+
+    def text(self, commit: str, path: str) -> str | None:
+        """File contents at ``commit``, or None for missing, binary or oversized."""
+        spec = f"{commit}:{path}"
+        info = self._ask("info", spec)
+        if info is None or info[1] != b"blob" or int(info[2]) > S.MAX_BYTES:
             return None
-        data = git("show", spec)
-    except subprocess.CalledProcessError:
-        return None
-    return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+        size = int(self._ask("contents", spec)[2])
+        data = self.proc.stdout.read(size + 1)[:-1]
+        return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait()
 
 
 def key(finding):
@@ -63,14 +86,34 @@ def scan_changes(base, clf, include=(), exclude=(), paths=(), all_findings=False
     scopes = [Path(path).absolute() for path in paths]
     commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}")
     commit = commit.decode().strip()
-    ignore = base_text(commit, S.IGNORE_FILE) or ""
-    patterns = list(exclude) + [
-        line.strip()
-        for line in ignore.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
-    skipped, findings, existing = [], [], 0
-    scanned = 0
+    blobs = Blobs()
+    try:
+        ignore = blobs.text(commit, S.IGNORE_FILE) or ""
+        patterns = list(exclude) + [
+            line.strip()
+            for line in ignore.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        skipped = []
+        files = _changed_texts(root, scopes, include, patterns, skipped, commit)
+        scanned, findings, existing = _compare(files, commit, blobs, clf, all_findings)
+    finally:
+        blobs.close()
+    unique = {(f.path, f.line, *key(f)): f for f in findings}
+    return (
+        scanned,
+        list(unique.values()),
+        {
+            "base_commit": commit,
+            "existing_findings": existing,
+            "skipped": skipped,
+            "ignore_policy": "base branch",
+        },
+    )
+
+
+def _changed_texts(root, scopes, include, patterns, skipped, commit):
+    """Yield (name, old_name, head text) for each scannable changed file."""
     for name, old_name in changes(commit, root):
         path = root / name
         if scopes and not any(
@@ -96,17 +139,51 @@ def scan_changes(base, clf, include=(), exclude=(), paths=(), all_findings=False
         if head is None or not head.strip():
             skipped.append({"path": name, "reason": "binary_oversized_or_empty"})
             continue
-        before = base_text(commit, old_name) if old_name else ""
-        if before is None:
-            # A previously unscannable blob is not a clean baseline.
-            before = ""
+        yield name, old_name, head
+
+
+def _compare(files, commit, blobs, clf, all_findings):
+    """Score head files in batches; fetch and score base only when head is flagged."""
+    pending = deque()
+
+    def head_texts():
+        for name, old_name, head in files:
+            pending.append((name, old_name, head))
+            yield name, head
+
+    findings, existing, scanned = [], 0, 0
+    flagged = []
+    for head_findings, _ in S.scan_texts(head_texts(), clf):
+        name, old_name, head = pending.popleft()
         scanned += 1
-        old_findings = S.scan_text(before, clf, name) if before.strip() else []
-        known = Counter(key(f) for f in old_findings)
-        head_findings = S.scan_text(head, clf, name)
+        if not head_findings:
+            continue
         if all_findings:
             findings.extend(head_findings)
             continue
+        # A previously unscannable blob is not a clean baseline.
+        before = (blobs.text(commit, old_name) if old_name else "") or ""
+        flagged.append((name, before, head, head_findings))
+
+    need_model = [
+        (i, name, before)
+        for i, (name, before, _, hf) in enumerate(flagged)
+        if before.strip() and any(f.kind == "injection" for f in hf)
+    ]
+    old_by_idx: dict[int, list[S.Finding]] = {}
+    if need_model:
+        base_results = S.scan_texts(((name, b) for _, name, b in need_model), clf)
+        for (i, _, _), (old_findings, _) in zip(need_model, base_results, strict=True):
+            old_by_idx[i] = old_findings
+
+    for i, (name, before, head, head_findings) in enumerate(flagged):
+        if i in old_by_idx:
+            old_findings = old_by_idx[i]
+        elif before.strip():
+            old_findings = S.hidden_text(before, name)
+        else:
+            old_findings = []
+        known = Counter(key(f) for f in old_findings)
         new_injection = False
         for finding in head_findings:
             if known[key(finding)]:
@@ -122,67 +199,68 @@ def scan_changes(base, clf, include=(), exclude=(), paths=(), all_findings=False
             continue
         if not any(f.kind == "injection" for f in head_findings):
             continue
+        findings.extend(_shadowed(name, before, head, old_findings, clf))
+    return scanned, findings, existing
 
-        old_lines, lines = before.splitlines(keepends=True), head.splitlines(True)
-        edits = [
-            (a, b)
-            for tag, _, _, a, b in difflib.SequenceMatcher(
-                None, old_lines, lines, autojunk=False
-            ).get_opcodes()
-            if tag != "equal" and a != b
+
+def _shadowed(name, before, head, old_findings, clf):
+    """Findings in edited lines that a known, stronger finding would hide."""
+    old_lines, lines = before.splitlines(keepends=True), head.splitlines(True)
+    edits = [
+        (a, b)
+        for tag, _, _, a, b in difflib.SequenceMatcher(
+            None, old_lines, lines, autojunk=False
+        ).get_opcodes()
+        if tag != "equal" and a != b
+    ]
+    if not edits:
+        return []
+    # A new lower-scoring payload must not be hidden by a known, stronger
+    # finding elsewhere in the file. Mask unchanged evidence in a complete
+    # document view, keeping its fixture/syntax context and source line numbers.
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    masked = list(head)
+    old_keys = Counter(key(f) for f in old_findings if f.kind == "injection")
+    for start, paragraph in S._spans(head):
+        ident = ("injection", S.fingerprint("injection", paragraph))
+        end = start + len(paragraph)
+        edited = any(start < offsets[b] and end > offsets[a] for a, b in edits)
+        if not edited and old_keys[ident]:
+            old_keys[ident] -= 1
+            masked[start:end] = ["\n" if c == "\n" else " " for c in paragraph]
+    masked = "".join(masked)
+    found = []
+    cache = {}  # unchanged paragraphs keep their standalone scores across rescans
+    for _ in range(MAX_RESCANS):
+        if not masked.strip():
+            return found
+        extra, _ = next(S.scan_texts([(name, masked)], clf, paragraph_scores=cache))
+        edited_findings = [
+            f
+            for f in extra
+            if any(first + 1 <= f.line <= last for first, last in edits)
         ]
-        if not edits:
-            continue
-        # A new lower-scoring payload must not be hidden by a known, stronger
-        # finding elsewhere in the file. Mask unchanged evidence in a complete
-        # document view, keeping its fixture/syntax context and source line numbers.
-        offsets = [0]
-        for line in lines:
-            offsets.append(offsets[-1] + len(line))
-        masked = list(head)
-        old_keys = Counter(key(f) for f in old_findings if f.kind == "injection")
-        for start, paragraph in S._spans(head):
-            ident = ("injection", S.fingerprint("injection", paragraph))
-            end = start + len(paragraph)
-            edited = any(start < offsets[b] and end > offsets[a] for a, b in edits)
-            if not edited and old_keys[ident]:
-                old_keys[ident] -= 1
-                masked[start:end] = ["\n" if c == "\n" else " " for c in paragraph]
-        masked = "".join(masked)
-        while masked.strip():
-            extra = S.scan_text(masked, clf, name)
-            edited_findings = [
-                f
-                for f in extra
-                if any(first + 1 <= f.line <= last for first, last in edits)
-            ]
-            findings.extend(edited_findings)
-            if any(f.kind == "injection" for f in edited_findings):
+        found.extend(edited_findings)
+        if any(f.kind == "injection" for f in edited_findings):
+            return found
+        remaining = next((f for f in extra if f.kind == "injection"), None)
+        if remaining is None:
+            return found
+        previous = masked
+        for start, paragraph in S._spans(masked):
+            first = S._line_of(masked, start)
+            if first <= remaining.line <= first + paragraph.count("\n"):
+                end = start + len(paragraph)
+                if any(start < offsets[b] and end > offsets[a] for a, b in edits):
+                    found.append(remaining)
+                else:
+                    blank = "".join("\n" if c == "\n" else " " for c in paragraph)
+                    masked = masked[:start] + blank + masked[end:]
                 break
-            remaining = next((f for f in extra if f.kind == "injection"), None)
-            if remaining is None:
-                break
-            previous = masked
-            for start, paragraph in S._spans(masked):
-                first = S._line_of(masked, start)
-                if first <= remaining.line <= first + paragraph.count("\n"):
-                    end = start + len(paragraph)
-                    if any(start < offsets[b] and end > offsets[a] for a, b in edits):
-                        findings.append(remaining)
-                    else:
-                        blank = "".join("\n" if c == "\n" else " " for c in paragraph)
-                        masked = masked[:start] + blank + masked[end:]
-                    break
-            if masked == previous:
-                break
-    unique = {(f.path, f.line, *key(f)): f for f in findings}
-    return (
-        scanned,
-        list(unique.values()),
-        {
-            "base_commit": commit,
-            "existing_findings": existing,
-            "skipped": skipped,
-            "ignore_policy": "base branch",
-        },
-    )
+        if masked == previous:
+            return found
+    # Too many unchanged findings to clear one by one: fail closed.
+    found.append(remaining)
+    return found
