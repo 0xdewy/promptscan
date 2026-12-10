@@ -1,4 +1,4 @@
-name: promptscan
+name: PromptScan Prompt Injection Scanner
 description: Scan prompt and instruction files (CLAUDE.md, AGENTS.md, .cursorrules, prompts/) for prompt injection and hidden Unicode text.
 branding:
   icon: shield
