@@ -175,3 +175,5 @@ data/
 
 # Distributable plugin manifests
 !.claude-plugin/*.json
+!server.json
+!glama.json

@@ -181,6 +181,7 @@ simulated. Small curated benchmarks cannot establish >90% attack recall and
 
 ## Changelog
 
+- 0.4.1: MCP Registry (`server.json`) and Glama (`glama.json`) metadata for `promptscan-mcp`.
 - 0.4.0: targeted indirect-injection training (`0.943` AUC, `58.8%` recall @ 1% FPR), `0.99805` cutoff pinned to `63137cb`, plus full 18-dataset competitor benchmarks.
 - 0.3.0: broader code/config coverage, contextual scoring, new PR findings, base ignore policy, pinned model identity, Unicode warnings, optional training dependencies, and frozen CI/workflow evaluation.
 
@@ -188,3 +189,5 @@ simulated. Small curated benchmarks cannot establish >90% attack recall and
 - 0.2.1: `promptscan-mcp` works with the `mcp` 2.x package (FastMCP was renamed MCPServer).
 - 0.2.0: single DeBERTa-v3 classifier replaces the CNN/LSTM/DistilBERT ensemble. CLI rewritten around repo scanning: recursive, multiple paths, `--changed`, `--json`, `--sarif`, `--exclude`/`.promptscanignore`, exit codes. Hidden-Unicode detection (zero-width, bidi, tag characters) with the hidden text decoded. HTML comments scored separately. GitHub Action scans only PR-changed files, caches the model, writes SARIF. pre-commit hook. MCP server gains `scan_path`.
 - 0.1.4: fixed the BiLSTM reading its state from trailing padding; fixed the tokenizer silently loading with no vocabulary from a partial Hugging Face cache; MCP server, GitHub Action, benchmark script.
+
+<!-- mcp-name: io.github.0xdewy/promptscan -->
