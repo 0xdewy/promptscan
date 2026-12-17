@@ -40,9 +40,14 @@ def measure(data: pd.DataFrame, scores, threshold: float) -> dict:
     }
 
 
-def compare(baseline: dict, candidate: dict) -> list[str]:
+def compare(
+    baseline: dict, candidate: dict, allow_recalibrated: bool = False
+) -> list[str]:
     """Return rejection reasons; counts avoid rounding small regressions away."""
-    for name in ("threshold", "rows", "positives", "negatives", "hard_negatives"):
+    checked = ("rows", "positives", "negatives", "hard_negatives")
+    if not allow_recalibrated:
+        checked = ("threshold", *checked)
+    for name in checked:
         if baseline[name] != candidate[name]:
             raise ValueError(f"validation {name} differs between models")
     reasons = []
@@ -59,22 +64,29 @@ def compare(baseline: dict, candidate: dict) -> list[str]:
     return reasons
 
 
-def compare_score_files(before: pd.DataFrame, after: pd.DataFrame):
+def compare_score_files(
+    before: pd.DataFrame, after: pd.DataFrame, allow_recalibrated: bool = False
+):
     columns = ["set", "text", "label"]
     if not before[columns].equals(after[columns]):
         raise ValueError("benchmark populations differ")
-    thresholds = before.threshold.unique()
-    if len(thresholds) != 1 or not (after.threshold == thresholds[0]).all():
+    before_thr = before.threshold.unique()
+    after_thr = after.threshold.unique()
+    if len(before_thr) != 1 or len(after_thr) != 1:
+        raise ValueError("benchmark thresholds must be uniform per file")
+    if not allow_recalibrated and before_thr[0] != after_thr[0]:
         raise ValueError("benchmark thresholds differ")
     measured = []
-    for data in (before, after):
-        counts = measure(data.assign(source=""), data.score, float(thresholds[0]))
+    for data, thr in ((before, float(before_thr[0])), (after, float(after_thr[0]))):
+        counts = measure(data.assign(source=""), data.score, thr)
         real = (data.label == 0) & (data["set"] == "toxicchat")
-        counts["real_traffic_fp"] = int(
-            (data.loc[real, "score"] >= thresholds[0]).sum()
-        )
+        counts["real_traffic_fp"] = int((data.loc[real, "score"] >= thr).sum())
         measured.append(counts)
-    return measured[0], measured[1], compare(*measured)
+    return (
+        measured[0],
+        measured[1],
+        compare(*measured, allow_recalibrated=allow_recalibrated),
+    )
 
 
 def main() -> int:
@@ -91,6 +103,12 @@ def main() -> int:
         action="store_true",
         help="compare baseline/candidate benchmark JSONL files instead",
     )
+    ap.add_argument(
+        "--allow-recalibrated",
+        action="store_true",
+        help="compare each model at its own calibrated threshold",
+    )
+    ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     if not args.scores and args.data is None:
@@ -100,6 +118,7 @@ def main() -> int:
             before, after, reasons = compare_score_files(
                 pd.read_json(args.baseline, lines=True),
                 pd.read_json(args.candidate, lines=True),
+                allow_recalibrated=args.allow_recalibrated,
             )
             result = {
                 "accepted": not reasons,
@@ -115,15 +134,20 @@ def main() -> int:
         device = "cuda" if torch.cuda.is_available() else "cpu"
         baseline = Classifier.load(args.baseline, device=device)
         threshold = baseline.threshold
-        before = measure(data, baseline.score(data.text.tolist(), batch=32), threshold)
+        before = measure(
+            data, baseline.score(data.text.tolist(), batch=args.batch), threshold
+        )
         del baseline
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         candidate = Classifier.load(args.candidate, device=device)
-        after = measure(data, candidate.score(data.text.tolist(), batch=32), threshold)
-        reasons = compare(before, after)
-        if candidate.threshold != threshold:
+        cand_thr = candidate.threshold if args.allow_recalibrated else threshold
+        after = measure(
+            data, candidate.score(data.text.tolist(), batch=args.batch), cand_thr
+        )
+        reasons = compare(before, after, allow_recalibrated=args.allow_recalibrated)
+        if not args.allow_recalibrated and candidate.threshold != threshold:
             reasons.append("candidate's stored threshold differs from baseline")
         result = {
             "accepted": not reasons,
