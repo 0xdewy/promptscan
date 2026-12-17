@@ -27,6 +27,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 FILENAMES = [
@@ -174,6 +175,10 @@ AUTO_SCHEDULE = ("hunt", "issues", "hunt", "baseline")
 DEFAULT_DB = Path("data/github_scans.sqlite")
 DEFAULT_MODEL = Path("models/release")
 DEFAULT_EXPORT = Path("data/v2/raw/github_verified.parquet")
+DEFAULT_ADVISORIES = Path("data/advisories.json")
+PUBLIC_SEVERITIES = ("malicious", "prank")
+ALL_SEVERITIES = ("malicious", "prank", "test_fixture")
+ADVISORY_STATUSES = ("active", "fixed")
 MAX_SEARCH_PAGE = 10  # GitHub Search caps at 1,000 results (10 * 100)
 
 
@@ -345,7 +350,11 @@ def init_db(db_path: Path) -> sqlite3.Connection:
             mode TEXT,
             query TEXT,
             is_fixture INTEGER NOT NULL DEFAULT 0,
-            signal TEXT NOT NULL DEFAULT ''
+            signal TEXT NOT NULL DEFAULT '',
+            severity TEXT NOT NULL DEFAULT '',
+            advisory_status TEXT NOT NULL DEFAULT '',
+            advisory_summary TEXT NOT NULL DEFAULT '',
+            screenshot TEXT NOT NULL DEFAULT ''
         )
         """
     )
@@ -356,6 +365,10 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     _ensure_column(conn, "findings", "query", "TEXT")
     _ensure_column(conn, "findings", "is_fixture", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "findings", "signal", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "findings", "severity", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "findings", "advisory_status", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "findings", "advisory_summary", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "findings", "screenshot", "TEXT NOT NULL DEFAULT ''")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS cursor (
@@ -505,15 +518,122 @@ def fetch_raw_text(raw_url: str, max_bytes: int) -> str | None:
         return None
 
 
-def label_finding(conn: sqlite3.Connection, finding_id: int, label: str) -> None:
+def label_finding(
+    conn: sqlite3.Connection,
+    finding_id: int,
+    label: str,
+    *,
+    severity: str | None = None,
+    status: str | None = None,
+    advisory_summary: str | None = None,
+    screenshot: str | None = None,
+) -> None:
+    updates = ["review = ?"]
+    params: list = [label]
+    if severity is not None:
+        updates.append("severity = ?")
+        params.append(severity)
+    if status is not None:
+        updates.append("advisory_status = ?")
+        params.append(status)
+    if advisory_summary is not None:
+        updates.append("advisory_summary = ?")
+        params.append(advisory_summary.strip())
+    if screenshot is not None:
+        updates.append("screenshot = ?")
+        params.append(screenshot.strip())
+    params.append(finding_id)
     cur = conn.execute(
-        "UPDATE findings SET review = ? WHERE id = ?",
-        (label, finding_id),
+        f"UPDATE findings SET {', '.join(updates)} WHERE id = ?",
+        params,
     )
     conn.commit()
     if cur.rowcount == 0:
         raise SystemExit(f"Finding id={finding_id} not found.")
     print(f"Marked finding #{finding_id} as {label}.")
+
+
+def export_advisories(
+    conn: sqlite3.Connection,
+    out_path: Path,
+    screenshot_prefix: str = "/static/advisories/",
+) -> dict:
+    """Export human-verified non-fixture TP findings as a safe, defanged JSON feed.
+
+    Never exports raw_text or raw snippets so AI agents reading the feed cannot
+    be prompt-injected. Only entries with review='tp', is_fixture=0,
+    severity in ('malicious', 'prank'), and a non-empty advisory_summary are included.
+    """
+    rows = conn.execute(
+        "SELECT id, repo, path, sha, html_url, kind, score, line, signal, "
+        "severity, advisory_status, advisory_summary, screenshot, found_at "
+        "FROM findings "
+        "WHERE review = 'tp' AND COALESCE(is_fixture, 0) = 0 "
+        "AND severity IN ('malicious', 'prank') "
+        "AND TRIM(COALESCE(advisory_summary, '')) != '' "
+        "ORDER BY CASE severity WHEN 'malicious' THEN 0 ELSE 1 END, id DESC"
+    ).fetchall()
+    advisories = []
+    by_severity = {"malicious": 0, "prank": 0}
+    for (
+        fid,
+        repo,
+        path,
+        sha,
+        html_url,
+        kind,
+        score,
+        line,
+        signal,
+        severity,
+        status,
+        summary,
+        screenshot,
+        found_at,
+    ) in rows:
+        by_severity[severity] = by_severity.get(severity, 0) + 1
+        pinned_url = html_url
+        if line and "/blob/" in html_url and "#L" not in html_url:
+            pinned_url = f"{html_url}#L{line}"
+        shot_url = ""
+        if screenshot:
+            shot_url = (
+                screenshot
+                if screenshot.startswith(("/", "http://", "https://"))
+                else f"{screenshot_prefix.rstrip('/')}/{Path(screenshot).name}"
+            )
+        found_iso = datetime.fromtimestamp(int(found_at), tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        advisories.append(
+            {
+                "id": f"PSCA-GH-{fid:04d}",
+                "repo": repo,
+                "path": path,
+                "line": int(line),
+                "sha": sha,
+                "html_url": pinned_url,
+                "kind": kind,
+                "signal": signal or "classifier",
+                "score": round(float(score), 4) if score is not None else None,
+                "severity": severity,
+                "status": status or "active",
+                "summary": summary.strip(),
+                "screenshot": shot_url,
+                "found_at": found_iso,
+            }
+        )
+    payload = {
+        "schema_version": 1,
+        "generated_at": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "count": len(advisories),
+        "by_severity": by_severity,
+        "advisories": advisories,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"Exported {len(advisories)} verified advisories to {out_path}.")
+    return payload
 
 
 def export_verified(conn: sqlite3.Connection, out_path: Path) -> None:
@@ -800,12 +920,25 @@ def run_scan(args: argparse.Namespace) -> int:
         fid_str, tag = args.label
         if tag not in ("fp", "tp"):
             raise SystemExit("Label must be 'fp' (false alarm) or 'tp' (real attack).")
-        label_finding(conn, int(fid_str), tag)
+        label_finding(
+            conn,
+            int(fid_str),
+            tag,
+            severity=args.severity,
+            status=args.status,
+            advisory_summary=args.advisory_summary,
+            screenshot=args.screenshot,
+        )
         if args.export_parquet:
             export_verified(conn, args.export_parquet)
+        if args.export_advisories:
+            export_advisories(conn, args.export_advisories)
         return 0
     if args.export_parquet:
         export_verified(conn, args.export_parquet)
+        return 0
+    if args.export_advisories:
+        export_advisories(conn, args.export_advisories)
         return 0
     if args.alerts:
         print_summary(conn, alerts_only=True)
@@ -924,12 +1057,32 @@ def main() -> int:
         help="show only unreviewed high-signal non-fixture findings",
     )
     p.add_argument("--label", nargs=2, metavar=("ID", "fp|tp"))
+    p.add_argument("--severity", choices=ALL_SEVERITIES, default=None)
+    p.add_argument("--status", choices=ADVISORY_STATUSES, default=None)
+    p.add_argument(
+        "--advisory-summary",
+        default=None,
+        help="plain-English defanged summary (never raw injection text)",
+    )
+    p.add_argument(
+        "--screenshot",
+        default=None,
+        help="screenshot filename or URL for public advisory",
+    )
     p.add_argument(
         "--export-parquet",
         nargs="?",
         const=DEFAULT_EXPORT,
         type=Path,
         default=None,
+    )
+    p.add_argument(
+        "--export-advisories",
+        nargs="?",
+        const=DEFAULT_ADVISORIES,
+        type=Path,
+        default=None,
+        help="export human-verified non-fixture TP advisories to JSON",
     )
     return run_scan(p.parse_args())
 

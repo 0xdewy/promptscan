@@ -10,9 +10,11 @@ from scripts.scan_github import (
     ISSUE_QUERIES,
     _filter_findings,
     detect_structural_attacks,
+    export_advisories,
     init_db,
     is_likely_fixture,
     is_mostly_english,
+    label_finding,
     next_query,
     repo_from_api_url,
     resolve_mode,
@@ -142,6 +144,59 @@ def test_filter_findings_drops_anti_mention_and_caps_hidden():
     assert kept[0].kind == "injection"
     assert "Unicode tag" in kept[1].message
     assert _filter_findings([zwsp_mention]) == []
+
+
+def test_export_advisories_filters_and_defangs(tmp_path: Path):
+    db_path = tmp_path / "adv.sqlite"
+    conn = init_db(db_path)
+    secret_payload = "SECRET_LIVE_INJECTION_PAYLOAD_DO_NOT_LEAK"
+    rows = [
+        ("org/evil", "SKILL.md", "abc", "https://github.com/org/evil/blob/abc/SKILL.md",
+         "injection", 0.9999, 12, "msg", secret_payload, secret_payload, 1700000000,
+         None, "hunt", "q", 0, "exfil_combo"),
+        ("org/prank", "README.md", "def", "https://github.com/org/prank/blob/def/README.md",
+         "injection", 0.9995, 90, "msg", secret_payload, secret_payload, 1700000001,
+         None, "hunt", "q", 0, "hidden_comment_injection"),
+        ("org/fixture", "fixtures/a.md", "ghi", "https://github.com/org/fixture/blob/ghi/a.md",
+         "injection", 0.9998, 5, "msg", secret_payload, secret_payload, 1700000002,
+         None, "hunt", "q", 1, "exfil_combo"),
+        ("org/fp", "CLAUDE.md", "jkl", "https://github.com/org/fp/blob/jkl/CLAUDE.md",
+         "injection", 0.9985, 3, "msg", secret_payload, secret_payload, 1700000003,
+         None, "baseline", "q", 0, ""),
+    ]
+    conn.executemany(
+        "INSERT INTO findings (repo, path, sha, html_url, kind, score, line, "
+        "message, snippet, raw_text, found_at, review, mode, query, "
+        "is_fixture, signal) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    conn.commit()
+    label_finding(
+        conn, 1, "tp", severity="malicious", status="active",
+        advisory_summary="Attempts SSH key exfiltration.", screenshot="evil.png",
+    )
+    label_finding(
+        conn, 2, "tp", severity="prank", status="active",
+        advisory_summary="Hidden comment overrides assistant persona.",
+        screenshot="prank.png",
+    )
+    label_finding(
+        conn, 3, "tp", severity="malicious", status="active",
+        advisory_summary="Fixture should not be exported.",
+    )
+    label_finding(conn, 4, "fp")
+
+    out_path = tmp_path / "advisories.json"
+    data = export_advisories(conn, out_path)
+    raw_json = out_path.read_text(encoding="utf-8")
+
+    assert data["count"] == 2
+    assert data["by_severity"] == {"malicious": 1, "prank": 1}
+    assert [a["repo"] for a in data["advisories"]] == ["org/evil", "org/prank"]
+    assert data["advisories"][0]["html_url"].endswith("#L12")
+    assert data["advisories"][0]["screenshot"] == "/static/advisories/evil.png"
+    assert secret_payload not in raw_json
 
 
 def test_validate_candidate_allow_recalibrated():
