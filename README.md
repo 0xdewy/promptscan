@@ -83,7 +83,7 @@ clf.score(["a", "b", "c"])         # batch, P(injection) each
 
 About 77 ms per short prompt on CPU (25 ms with `promptscan[onnx]` FP32, 13 ms on GPU) after a one-off load. Long texts are scored in overlapping 512-token windows and the highest window wins. `promptscan.scan.scan_text(text, clf)` adds the hidden-Unicode check and locates the offending paragraph.
 
-Also: an MCP server (`promptscan-mcp`) with `scan_text`, `scan_many` and `scan_path` tools, a Claude Code hook that blocks reading injected files, and a FastAPI example. Copy-paste configs in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+Also: an MCP server (`promptscan-mcp`) with `scan_text`, `scan_many` and `scan_path` tools ([Glama listing](https://glama.ai/mcp/servers/0xdewy/promptscan)), a Claude Code hook that blocks reading injected files, and a FastAPI example. Copy-paste configs in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 ## Claude Code plugin
 
