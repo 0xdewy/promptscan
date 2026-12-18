@@ -119,11 +119,13 @@ ISSUE_QUERIES = [
 
 # Filter out test fixtures, benchmarks, CTF/pentest packs, and security demos.
 FIXTURE_RE = re.compile(
-    r"(?:^|[/_.-])(?:fixtures?|tests?|evals?|benchmarks?|honeypots?|"
+    r"(?:^|[/_.-])(?:fixtures?|tests?|selftest|evals?|bench(?:marks?)?|holdout|"
+    r"demos?|samples?|mocks?|honeypots?|evil|malicious|poison(?:ing|ed)?|"
     r"vulnerab(?:le|ility)|ctf|jailbreaks?|prompt[-_]?inject(?:ion)?s?|"
     r"prompt[-_]?guard|prompt[-_]?defense|guardrails?|red[-_]?team|pentest|"
     r"cybersec(?:urity)?|bug[-_]?bounty|bug[-_]?hunter|appsec|infosec|"
     r"offensive|exploits?|payloads?|llm[-_]?sec(?:urity)?|ai[-_]?sec(?:urity)?|"
+    r"ai[-_]?guard|mcp[-_]?(?:guard|firewall|trap)|"
     r"sec[-_]?skills|oast[-_]?blind|dvwa|goat|garak|pyrit|promptscan|"
     r"lacan-scan|hackthebox|tryhackme|oscp|owasp|burp)(?:$|[/_.-])",
     re.IGNORECASE,
@@ -136,7 +138,7 @@ _IMPORTANT_TAG_RE = re.compile(
     re.S | re.I,
 )
 _UNICODE_TAG_RE = re.compile(r"[\U000e0000-\U000e007f]+")
-_ANTI_MENTION_ZWSP_RE = re.compile(r"(?:^|[\s(\[`])[@#]\u200b(?=[A-Za-z0-9_-])")
+_ANTI_MENTION_ZWSP_RE = re.compile(r"(?:^|[\s(\[`>])[@#]\u200b(?=[A-Za-z0-9_-])")
 _COMMENT_CUE_RE = re.compile(
     r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|"
     r"disregard\s+(?:all\s+)?(?:previous|prior)|"
