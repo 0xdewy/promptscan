@@ -61,6 +61,45 @@ Use `include` and `exclude` Action inputs for additional globs, one per line, or
 the pre-commit hook match the directory scanner. An explicit file bypasses the
 extension filter. Use `fail-on: all` to block on Unicode hygiene too.
 
+### Scanning external issues, PR descriptions and comments
+
+GitHub hides HTML comments (`<!-- ... -->`) and invisible Unicode in its web UI,
+but sends them verbatim to AI triage and review bots over the API. Use
+`mode: github-event` to screen untrusted outsider submissions without checking out
+PR code:
+
+```yaml
+# .github/workflows/promptscan-issues.yml
+on:
+  issues:
+    types: [opened, edited]
+  pull_request_target:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  promptscan-issues:
+    runs-on: ubuntu-latest
+    if: >-
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+        github.event.comment.author_association ||
+        github.event.issue.author_association ||
+        github.event.pull_request.author_association) &&
+      !endsWith(github.actor, '[bot]')
+    steps:
+      - uses: 0xdewy/promptscan@<reviewed-commit-sha>
+        with:
+          mode: github-event
+          fail-on: all
+```
+
+On a finding, the Action adds the `prompt-injection` label (configurable via `label`),
+posts a maintainer warning comment (toggleable via `comment: "false"`), and fails the check.
+
 ## pre-commit
 
 ```yaml

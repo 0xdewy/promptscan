@@ -194,12 +194,15 @@ def build_dataset(
     eval_dir: Path | None = None,
     repeat: int = 8,
     seed: int = 0,
+    holdout_fraction: float = 1 / 3,
 ) -> dict:
     records = load_usable_findings(db_path, review_path)
     base_train = pd.read_parquet(base_dir / "train.parquet")
     base_val = pd.read_parquet(base_dir / "val.parquet")
 
-    train_recs, holdout_recs = split_groups(records, holdout_fraction=1 / 3, seed=seed)
+    train_recs, holdout_recs = split_groups(
+        records, holdout_fraction=holdout_fraction, seed=seed
+    )
     train_payloads = extract_train_payloads(base_train, seed=seed)
     holdout_payloads = extract_holdout_payloads(base_val, seed=seed)
 
@@ -263,6 +266,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("data/v2_github"))
     ap.add_argument("--eval-dir", type=Path, default=Path("data/eval"))
     ap.add_argument("--repeat", type=int, default=8)
+    ap.add_argument("--holdout-fraction", type=float, default=1 / 3)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     manifest = build_dataset(
@@ -273,6 +277,7 @@ def main() -> int:
         eval_dir=args.eval_dir,
         repeat=args.repeat,
         seed=args.seed,
+        holdout_fraction=args.holdout_fraction,
     )
     print(json.dumps(manifest, indent=2))
     return 0

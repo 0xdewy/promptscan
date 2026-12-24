@@ -6,16 +6,21 @@ import sqlite3
 from pathlib import Path
 
 from scripts.scan_github import (
+    AUTO_SCHEDULE,
     HUNT_QUERIES,
     ISSUE_QUERIES,
     _filter_findings,
     detect_structural_attacks,
     export_advisories,
+    fetch_raw_text,
     init_db,
+    is_bot_author,
     is_likely_fixture,
     is_mostly_english,
     label_finding,
+    merge_db,
     next_query,
+    raw_url_from_html,
     repo_from_api_url,
     resolve_mode,
 )
@@ -108,8 +113,14 @@ def test_auto_mode_and_cursor_migration(tmp_path: Path):
     con.close()
 
     migrated = init_db(db_path)
-    modes = [resolve_mode(migrated, "auto") for _ in range(4)]
-    assert modes == ["hunt", "issues", "hunt", "baseline"]
+    modes = [resolve_mode(migrated, "auto") for _ in range(len(AUTO_SCHEDULE))]
+    assert modes == list(AUTO_SCHEDULE)
+    assert modes.count("baseline") == 1
+
+    assert is_bot_author({"user": {"login": "dependabot[bot]", "type": "Bot"}})
+    assert is_bot_author({"user": {"login": "renovate[bot]", "type": "User"}})
+    assert is_bot_author({"user": {"login": "mintmaker", "type": "User"}})
+    assert not is_bot_author({"user": {"login": "aorus5295-alt", "type": "User"}})
 
     q_hunt, p_hunt = next_query(migrated, mode="hunt")
     assert q_hunt == HUNT_QUERIES[0]
@@ -197,6 +208,55 @@ def test_export_advisories_filters_and_defangs(tmp_path: Path):
     assert data["advisories"][0]["html_url"].endswith("#L12")
     assert data["advisories"][0]["screenshot"] == "/static/advisories/evil.png"
     assert secret_payload not in raw_json
+
+
+def test_raw_url_encodes_spaces_and_fetch_handles_invalid_url():
+    html = (
+        "https://github.com/org/repo/blob/abc123/"
+        "docs/10-Security & Guardrails/SKILL.md"
+    )
+    raw = raw_url_from_html(html)
+    assert raw == (
+        "https://raw.githubusercontent.com/org/repo/abc123/"
+        "docs/10-Security%20&%20Guardrails/SKILL.md"
+    )
+    # Already-encoded URLs must not be double-encoded.
+    assert raw_url_from_html(
+        "https://github.com/org/repo/blob/abc123/dir%20one/SKILL.md"
+    ) == "https://raw.githubusercontent.com/org/repo/abc123/dir%20one/SKILL.md"
+    # Raw spaces passed directly to fetch_raw_text return None instead of crashing.
+    bad_url = "https://raw.githubusercontent.com/a/b/c/has space.md"
+    assert fetch_raw_text(bad_url, 1000) is None
+
+
+def test_merge_db_deduplicates(tmp_path: Path):
+    dst = init_db(tmp_path / "dst.sqlite")
+    src = init_db(tmp_path / "src.sqlite")
+    dst.execute(
+        "INSERT INTO scanned_files "
+        "VALUES ('a/b', 'CLAUDE.md', 's1', 1, 0.1, 0, 'hunt', 'q')"
+    )
+    src.executemany(
+        "INSERT INTO scanned_files VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("a/b", "CLAUDE.md", "s1", 1, 0.1, 0, "hunt", "q"),
+            ("c/d", "SKILL.md", "s2", 2, 0.99, 1, "hunt", "q"),
+        ],
+    )
+    src.execute(
+        "INSERT INTO findings (repo, path, sha, html_url, kind, score, line, "
+        "message, snippet, raw_text, found_at, mode, query, is_fixture, signal) "
+        "VALUES ('c/d', 'SKILL.md', 's2', 'https://github.com/c/d', 'injection', "
+        "0.99, 3, 'msg', 'snip', 'raw', 2, 'hunt', 'q', 0, 'exfil_combo')"
+    )
+    dst.commit()
+    src.commit()
+    src.close()
+
+    added_s, added_f = merge_db(dst, tmp_path / "src.sqlite")
+    assert (added_s, added_f) == (1, 1)
+    # Re-merging is idempotent.
+    assert merge_db(dst, tmp_path / "src.sqlite") == (0, 0)
 
 
 def test_validate_candidate_allow_recalibrated():

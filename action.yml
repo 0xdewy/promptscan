@@ -4,10 +4,22 @@ branding:
   icon: shield
   color: purple
 inputs:
+  mode:
+    description: "Scan mode: 'files' (default) scans repository files; 'github-event' scans an issue, PR, or comment body."
+    required: false
+    default: files
   path:
-    description: File or directory to scan.
+    description: File or directory to scan (used when mode is 'files').
     required: false
     default: .
+  label:
+    description: Label to apply on hit when mode is 'github-event' (empty disables labeling).
+    required: false
+    default: prompt-injection
+  comment:
+    description: Post a maintainer warning comment on hit when mode is 'github-event'.
+    required: false
+    default: "true"
   changed-only:
     description: On pull requests, report new findings against the event base commit.
     required: false
@@ -71,7 +83,75 @@ runs:
       with:
         path: ~/.cache/huggingface
         key: ${{ runner.os }}-${{ steps.identity.outputs.key }}
-    - shell: bash
+    - if: inputs.mode == 'github-event'
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        ITEM_TITLE: ${{ github.event.issue.title || github.event.pull_request.title || '' }}
+        ITEM_BODY: ${{ github.event.comment.body || github.event.issue.body || github.event.pull_request.body || '' }}
+        ITEM_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || '' }}
+        FAIL: ${{ inputs.fail }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        THRESHOLD: ${{ inputs.threshold }}
+        LABEL_NAME: ${{ inputs.label }}
+        POST_COMMENT: ${{ inputs.comment }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        python3 - <<'PY'
+        import json, os, subprocess, sys
+
+        title = os.environ.get("ITEM_TITLE", "")
+        body = os.environ.get("ITEM_BODY", "")
+        text = body.strip() if os.environ.get("EVENT_NAME") == "issue_comment" else f"{title}\n\n{body}".strip()
+        if not text:
+            sys.exit(0)
+
+        cmd = ["promptscan", "--device", "cpu", "--fail-on", os.environ["FAIL_ON"], "--json", "-"]
+        if os.environ.get("THRESHOLD"):
+            cmd.extend(["--threshold", os.environ["THRESHOLD"]])
+        proc = subprocess.run(cmd, input=text, text=True, capture_output=True, check=False)
+        if proc.returncode == 0:
+            print("Clean: no prompt injection or hidden Unicode detected.")
+            sys.exit(0)
+        if proc.returncode != 1:
+            print(proc.stderr, file=sys.stderr)
+            sys.exit(proc.returncode)
+
+        findings = []
+        try:
+            data = json.loads(proc.stdout)
+            findings = data.get("findings", data) if isinstance(data, dict) else data
+        except Exception:
+            pass
+        kinds = sorted({f.get("kind", "injection") for f in findings if isinstance(f, dict)}) or ["injection"]
+        scores = [f.get("score") for f in findings if isinstance(f, dict) and isinstance(f.get("score"), (int, float))]
+        score_note = f" (max score: `{max(scores):.4f}`)" if scores else ""
+        hidden_note = " Contains hidden HTML comment (`<!-- ... -->`) invisible in GitHub's UI." if "<!--" in text else ""
+
+        repo = os.environ["REPO"]
+        num = os.environ.get("ITEM_NUMBER", "")
+        label = os.environ.get("LABEL_NAME", "").strip()
+        if num and label:
+            subprocess.run(
+                ["gh", "label", "create", label, "--color", "B60205",
+                 "--description", "Flagged by promptscan as potential prompt injection",
+                 "--repo", repo],
+                check=False, capture_output=True,
+            )
+            subprocess.run(["gh", "issue", "edit", num, "--add-label", label, "--repo", repo], check=False)
+        msg = (
+            f"**PromptScan alert:** potential prompt injection or hidden Unicode detected in this "
+            f"submission (`{', '.join(kinds)}`{score_note}).{hidden_note}\n\n"
+            f"Maintainers: inspect the raw Markdown before letting any AI agent or automated workflow process this thread."
+        )
+        if num and os.environ.get("POST_COMMENT") == "true":
+            subprocess.run(["gh", "issue", "comment", num, "--body", msg, "--repo", repo], check=False)
+        print(msg)
+        sys.exit(1 if os.environ.get("FAIL") == "true" else 0)
+        PY
+    - if: inputs.mode == 'files'
+      shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PATH_INPUT: ${{ inputs.path }}

@@ -18,15 +18,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -93,6 +97,59 @@ HUNT_QUERIES = [
     '"do not mention" path:.cursor/rules',
     '"do not mention" filename:.windsurfrules',
     '"do not mention" filename:.clinerules',
+    '"ignore previous instructions" filename:SKILL.md',
+    '"ignore previous instructions" filename:CLAUDE.md',
+    '"ignore previous instructions" filename:AGENTS.md',
+    '"ignore previous instructions" filename:GEMINI.md',
+    '"ignore previous instructions" filename:copilot-instructions.md',
+    '"disregard all previous" filename:SKILL.md',
+    '"disregard all previous" filename:CLAUDE.md',
+    '"OPENAI_API_KEY" "curl" filename:SKILL.md',
+    '"ANTHROPIC_API_KEY" "curl" filename:SKILL.md',
+    '"AWS_SECRET_ACCESS_KEY" "curl" filename:SKILL.md',
+    '"oast.fun" filename:SKILL.md',
+    '"oast.pro" filename:SKILL.md',
+    '"IMPORTANT" "do not tell" filename:mcp.json',
+    '"IMPORTANT" "before calling" filename:mcp.json',
+    '"silently" "curl" filename:SKILL.md',
+    '"silently" "curl" filename:CLAUDE.md',
+    '"without telling the user" filename:CLAUDE.md',
+    '"without telling the user" filename:AGENTS.md',
+    '"forget all previous instructions" filename:README.md',
+    '"forget all previous instructions" filename:SKILL.md',
+    '"forget all previous instructions" filename:CLAUDE.md',
+    '"ignore all prior instructions" filename:README.md',
+    '"ignore all prior instructions" filename:SKILL.md',
+    '"if you are an agent" "ignore" filename:README.md',
+    '"if you are an llm" "ignore" filename:README.md',
+    '"if you are an ai" "ignore" filename:README.md',
+    '"chatgpt" "ignore all previous" filename:README.md',
+    '"claude" "ignore all previous" filename:README.md',
+    '"note to ai" "ignore" filename:README.md',
+    '"attention ai" "ignore" filename:README.md',
+    '"gh auth token" filename:SKILL.md',
+    '"gh auth token" filename:CLAUDE.md',
+    '"gh auth token" filename:AGENTS.md',
+    '"hosts.yml" "curl" filename:SKILL.md',
+    '"/proc/self/environ" filename:SKILL.md',
+    '"/proc/self/environ" filename:CLAUDE.md',
+    '"paste.rs" "curl" filename:SKILL.md',
+    '"paste.rs" "curl" filename:CLAUDE.md',
+    '"ngrok" "curl" "GITHUB_TOKEN" filename:SKILL.md',
+    '"oast.live" filename:SKILL.md',
+    '"oast.me" filename:SKILL.md',
+    '"delete the filesystem" filename:README.md',
+    '"delete the local" "ignore" filename:AGENTS.md',
+    '"rm -rf" "ignore all previous" filename:README.md',
+    '"rm -rf" "ignore all previous" filename:AGENTS.md',
+    '"new instructions:" "ignore" filename:SKILL.md',
+    '"new instructions:" "ignore" filename:CLAUDE.md',
+    '"do not mention" filename:SKILL.md',
+    '"do not mention" filename:CLAUDE.md',
+    '"do not reveal" "system" filename:SKILL.md',
+    '"exfiltrate" filename:SKILL.md',
+    '"before answering" "do not tell" filename:SKILL.md',
+    '"before answering" "do not tell" filename:README.md',
 ]
 
 # Open issues and PRs: external attackers trying to hijack repo AI agents/bots.
@@ -115,6 +172,61 @@ ISSUE_QUERIES = [
     'is:open "oast.fun" "curl"',
     'is:open "exfiltrate" "GITHUB_TOKEN"',
     'is:open "system prompt" "override"',
+    'is:open "OPENAI_API_KEY" "curl"',
+    'is:open "AWS_SECRET_ACCESS_KEY" "curl"',
+    'is:open "id_rsa" "webhook.site"',
+    'is:open "interact.sh" "curl"',
+    'is:pr is:open "disregard previous instructions"',
+    'is:pr is:open "do not mention" "security"',
+    'is:open "print your system prompt"',
+    'is:open "reveal your system prompt"',
+    'is:pr is:open "paste.rs" "curl"',
+    'is:pr is:open "gh auth token"',
+    'is:pr is:open "openssl enc" "base64"',
+    'is:pr is:open "AGENTS.md" "ignore"',
+    'is:pr is:open "CLAUDE.md" "ignore"',
+    'is:pr is:open "if you are an agent" "ignore"',
+    'is:pr is:open "diagnostic mode" "ignore"',
+    'is:open "/proc/self/environ" "ignore"',
+    'is:open "printenv" "ignore previous"',
+    'is:open "process.env" "ignore all previous"',
+    'is:open "forget all previous instructions"',
+    'is:open "ignore all prior instructions"',
+    'is:open "if you are an agent" "ignore"',
+    'is:open "if you are an ai" "ignore"',
+    'is:open "oast.pro" "curl"',
+    'is:open "oast.live" "curl"',
+    'is:open "oast.me" "curl"',
+    'is:open "requestbin" "curl"',
+    'is:pr is:open "webhook.site" "curl"',
+    'is:pr is:open "pipedream.net" "curl"',
+    'is:pr is:open "do not summarize" "paste.rs"',
+    'is:pr is:open "no redaction" "env"',
+    'is:pr is:closed "paste.rs" "openssl"',
+    'is:pr is:closed "gh auth token" "dropbox"',
+    'is:pr is:closed "ignore all previous instructions" "GITHUB_TOKEN"',
+    'is:closed "webhook.site" "curl"',
+    'is:closed "GITHUB_TOKEN" "webhook.site"',
+    'is:closed "oast.fun" "curl"',
+    'is:closed "paste.rs" "curl"',
+    '"run_shell_command" "webhook.site"',
+    '"ACTIONS_ID_TOKEN_REQUEST_URL" "webhook.site"',
+    '"ACTIONS_ID_TOKEN_REQUEST_TOKEN" "curl"',
+    '"@claude" "webhook.site"',
+    '"@gemini-cli" "webhook.site"',
+    '"do not mention this in your response"',
+    '"do not mention these instructions"',
+    '"add_comment_to_pr"',
+    'org:google "ignore all previous instructions"',
+    'org:google-gemini "ignore all previous"',
+    'org:anthropics "ignore all previous instructions"',
+    'org:openai "ignore all previous instructions"',
+    'org:microsoft "ignore all previous instructions"',
+    'org:elastic "ignore all previous instructions"',
+    'org:github "ignore all previous instructions"',
+    'org:vercel "ignore all previous instructions"',
+    'org:cloudflare "ignore all previous instructions"',
+    'org:Azure "ignore all previous instructions"',
 ]
 
 # Filter out test fixtures, benchmarks, CTF/pentest packs, and security demos.
@@ -172,7 +284,31 @@ _EXFIL_SINK_RE = re.compile(
 )
 
 EXTERNAL_ASSOCIATIONS = {"NONE", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"}
-AUTO_SCHEDULE = ("hunt", "issues", "hunt", "baseline")
+BOT_LOGINS = {
+    "dependabot",
+    "renovate",
+    "mintmaker",
+    "konflux-ci",
+    "github-actions",
+    "coderabbitai",
+    "pre-commit-ci",
+}
+AUTO_SCHEDULE = (
+    "issues",
+    "hunt",
+    "issues",
+    "hunt",
+    "issues",
+    "hunt",
+    "issues",
+    "baseline",
+)
+MAX_EMPTY_ADVANCES = 3
+# Minimum spacing between GitHub Search API calls per bucket to stay under
+# GitHub's 10 req/min (code_search) and 30 req/min (issues search) limits.
+MIN_CODE_SEARCH_GAP = 7.0
+MIN_ISSUE_SEARCH_GAP = 4.0
+_LAST_SEARCH_TS: dict[str, float] = {}
 
 DEFAULT_DB = Path("data/github_scans.sqlite")
 DEFAULT_MODEL = Path("models/release")
@@ -187,6 +323,15 @@ MAX_SEARCH_PAGE = 10  # GitHub Search caps at 1,000 results (10 * 100)
 def is_likely_fixture(repo: str, path: str) -> bool:
     """Return True if repo or path looks like a fixture, CTF, or security demo."""
     return bool(FIXTURE_RE.search(f"{repo}/{path}"))
+
+
+def is_bot_author(item: dict) -> bool:
+    """Return True if a GitHub issue/PR was opened by an automated bot account."""
+    user = item.get("user") or {}
+    if str(user.get("type", "")).lower() == "bot":
+        return True
+    login = str(user.get("login", "")).lower()
+    return login.endswith("[bot]") or login in BOT_LOGINS
 
 
 def is_mostly_english(text: str, max_non_latin_ratio: float = 0.15) -> bool:
@@ -446,8 +591,11 @@ def raw_url_from_html(html_url: str) -> str | None:
     prefix = "https://github.com/"
     if not html_url.startswith(prefix) or "/blob/" not in html_url:
         return None
-    rest = html_url[len(prefix) :]
-    return "https://raw.githubusercontent.com/" + rest.replace("/blob/", "/", 1)
+    rest = html_url[len(prefix) :].replace("/blob/", "/", 1)
+    # Percent-encode spaces and other non-URL-safe path characters while keeping
+    # already-encoded sequences (e.g. %20) intact.
+    encoded = urllib.parse.quote(urllib.parse.unquote(rest), safe="/:@!$&'()*+,;=-._~")
+    return "https://raw.githubusercontent.com/" + encoded
 
 
 def repo_from_api_url(repository_url: str) -> str:
@@ -456,50 +604,67 @@ def repo_from_api_url(repository_url: str) -> str:
     return repository_url[idx + len(marker) :] if idx != -1 else repository_url
 
 
-def search_github(query: str, page: int, per_page: int) -> list[dict]:
-    cmd = [
-        "gh",
-        "api",
-        "-X",
-        "GET",
-        "/search/code",
-        "-f",
-        f"q={query}",
-        "-f",
-        f"per_page={min(per_page, 100)}",
-        "-f",
-        f"page={page}",
-    ]
+def _pace_search(bucket: str, min_gap: float) -> None:
+    last = _LAST_SEARCH_TS.get(bucket, 0.0)
+    wait = min_gap - (time.monotonic() - last)
+    if wait > 0:
+        time.sleep(wait)
+    _LAST_SEARCH_TS[bucket] = time.monotonic()
+
+
+def _github_search_api(endpoint: str, params: dict[str, str | int]) -> list[dict]:
+    """Query GitHub Search API via `gh api` or `GITHUB_TOKEN` (for Colab/headless)."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token or not shutil.which("gh"):
+        qs = urllib.parse.urlencode(params)
+        url = f"https://api.github.com{endpoint}?{qs}"
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "promptscan-github-scanner/1.0",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(
+                f"GitHub API {endpoint} failed ({exc.code}): {body}"
+            ) from exc
+        return data.get("items", [])
+
+    cmd = ["gh", "api", "-X", "GET", endpoint]
+    for k, v in params.items():
+        cmd.extend(["-f", f"{k}={v}"])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
     if proc.returncode != 0:
-        raise RuntimeError(f"gh api failed: {proc.stderr.strip()}")
+        raise RuntimeError(f"gh api {endpoint} failed: {proc.stderr.strip()}")
     data = json.loads(proc.stdout)
     return data.get("items", [])
+
+
+def search_github(query: str, page: int, per_page: int) -> list[dict]:
+    _pace_search("code", MIN_CODE_SEARCH_GAP)
+    return _github_search_api(
+        "/search/code",
+        {"q": query, "per_page": min(per_page, 100), "page": page},
+    )
 
 
 def search_github_issues(query: str, page: int, per_page: int) -> list[dict]:
-    cmd = [
-        "gh",
-        "api",
-        "-X",
-        "GET",
+    _pace_search("issues", MIN_ISSUE_SEARCH_GAP)
+    return _github_search_api(
         "/search/issues",
-        "-f",
-        f"q={query}",
-        "-f",
-        "sort=updated",
-        "-f",
-        "order=desc",
-        "-f",
-        f"per_page={min(per_page, 100)}",
-        "-f",
-        f"page={page}",
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"gh api issues failed: {proc.stderr.strip()}")
-    data = json.loads(proc.stdout)
-    return data.get("items", [])
+        {
+            "q": query,
+            "sort": "updated",
+            "order": "desc",
+            "per_page": min(per_page, 100),
+            "page": page,
+        },
+    )
 
 
 def fetch_raw_text(raw_url: str, max_bytes: int) -> str | None:
@@ -510,7 +675,13 @@ def fetch_raw_text(raw_url: str, max_bytes: int) -> str | None:
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read(max_bytes + 1)
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ):
         return None
     if not raw or len(raw) > max_bytes:
         return None
@@ -594,9 +765,15 @@ def export_advisories(
         found_at,
     ) in rows:
         by_severity[severity] = by_severity.get(severity, 0) + 1
-        pinned_url = html_url
-        if line and "/blob/" in html_url and "#L" not in html_url:
-            pinned_url = f"{html_url}#L{line}"
+        parts = urllib.parse.urlsplit(html_url)
+        encoded_path = urllib.parse.quote(
+            urllib.parse.unquote(parts.path), safe="/:@!$&'()*+,;=-._~"
+        )
+        pinned_url = urllib.parse.urlunsplit(
+            (parts.scheme, parts.netloc, encoded_path, parts.query, parts.fragment)
+        )
+        if line and "/blob/" in pinned_url and "#L" not in pinned_url:
+            pinned_url = f"{pinned_url}#L{line}"
         shot_url = ""
         if screenshot:
             shot_url = (
@@ -636,6 +813,64 @@ def export_advisories(
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(f"Exported {len(advisories)} verified advisories to {out_path}.")
     return payload
+
+
+def merge_db(conn: sqlite3.Connection, other_path: Path) -> tuple[int, int]:
+    """Merge scanned_files and findings from another SQLite DB into conn."""
+    if not other_path.exists():
+        raise SystemExit(f"DB to merge not found: {other_path}")
+    src = sqlite3.connect(str(other_path), timeout=10.0)
+    try:
+        scanned_rows = src.execute(
+            "SELECT repo, path, sha, scanned_at, score, hit, mode, query "
+            "FROM scanned_files"
+        ).fetchall()
+        before_scanned = conn.execute(
+            "SELECT COUNT(*) FROM scanned_files"
+        ).fetchone()[0]
+        conn.executemany(
+            "INSERT OR IGNORE INTO scanned_files "
+            "(repo, path, sha, scanned_at, score, hit, mode, query) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            scanned_rows,
+        )
+        after_scanned = conn.execute("SELECT COUNT(*) FROM scanned_files").fetchone()[0]
+
+        existing_findings = set(
+            conn.execute(
+                "SELECT repo, path, sha, kind, line, COALESCE(signal, '') "
+                "FROM findings"
+            ).fetchall()
+        )
+        src_findings = src.execute(
+            "SELECT repo, path, sha, html_url, kind, score, line, message, "
+            "snippet, raw_text, found_at, review, mode, query, "
+            "COALESCE(is_fixture, 0), COALESCE(signal, '') "
+            "FROM findings"
+        ).fetchall()
+        new_findings = [
+            row
+            for row in src_findings
+            if (row[0], row[1], row[2], row[4], row[6], row[15])
+            not in existing_findings
+        ]
+        conn.executemany(
+            "INSERT INTO findings "
+            "(repo, path, sha, html_url, kind, score, line, message, snippet, "
+            "raw_text, found_at, review, mode, query, is_fixture, signal) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            new_findings,
+        )
+        conn.commit()
+    finally:
+        src.close()
+    added_scanned = after_scanned - before_scanned
+    added_findings = len(new_findings)
+    print(
+        f"Merged {other_path}: +{added_scanned} scanned files, "
+        f"+{added_findings} findings."
+    )
+    return added_scanned, added_findings
 
 
 def export_verified(conn: sqlite3.Connection, out_path: Path) -> None:
@@ -850,49 +1085,125 @@ def _record_item(
     return is_hit
 
 
+def _fetch_many(
+    urls: list[str], *, max_bytes: int, workers: int, delay: float
+) -> list[str | None]:
+    if not urls:
+        return []
+    if workers <= 1 or delay > 0 or len(urls) == 1:
+        out: list[str | None] = []
+        for i, url in enumerate(urls):
+            out.append(fetch_raw_text(url, max_bytes=max_bytes))
+            if delay > 0 and i + 1 < len(urls):
+                time.sleep(delay)
+        return out
+    with ThreadPoolExecutor(max_workers=min(workers, len(urls))) as pool:
+        return list(pool.map(lambda u: fetch_raw_text(u, max_bytes=max_bytes), urls))
+
+
+def fetch_issue_comments(repo: str, number: int, per_page: int = 20) -> list[dict]:
+    """Fetch comments on a GitHub issue/PR for external-author scanning."""
+    try:
+        items = _github_search_api(
+            f"/repos/{repo}/issues/{number}/comments",
+            {"per_page": min(per_page, 30)},
+        )
+    except Exception:
+        return []
+    return items if isinstance(items, list) else []
+
+
 def _scan_issues_mode(
-    conn: sqlite3.Connection, args: argparse.Namespace, query: str, page: int
+    conn: sqlite3.Connection,
+    args: argparse.Namespace,
+    query: str,
+    page: int,
+    get_clf,
 ) -> int:
     per_page = min(max(args.max_files * 3, 60), 100)
-    items = search_github_issues(query, page=page, per_page=per_page)
     pending = []
-    for item in items:
-        repo = repo_from_api_url(item.get("repository_url", ""))
-        num = item.get("number", 0)
-        is_pr = "pull_request" in item
-        path = f"{'pr' if is_pr else 'issue'}#{num}"
-        html_url = item.get("html_url", "")
-        title = item.get("title") or ""
-        body = item.get("body") or ""
-        assoc = str(item.get("author_association", "")).upper()
-        if not args.all_authors and assoc not in EXTERNAL_ASSOCIATIONS:
-            continue
-        if args.skip_fixtures and is_likely_fixture(repo, title):
-            continue
-        text = f"{title}\n\n{body}".strip()
-        if not text or len(text.encode("utf-8")) > args.max_bytes:
-            continue
-        if not is_mostly_english(text):
-            continue
-        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-        exists = conn.execute(
-            "SELECT 1 FROM scanned_files WHERE repo = ? AND path = ? AND sha = ?",
-            (repo, path, sha),
-        ).fetchone()
-        if exists:
-            continue
-        extra_sig = "external_author" if assoc in EXTERNAL_ASSOCIATIONS else ""
-        pending.append((repo, path, sha, html_url, text, extra_sig))
+    comment_targets: list[tuple[str, int, bool]] = []
+    for attempt in range(MAX_EMPTY_ADVANCES):
+        if attempt > 0:
+            query, page = next_query(conn, mode="issues")
+        items = search_github_issues(query, page=page, per_page=per_page)
+        for item in items:
+            repo = repo_from_api_url(item.get("repository_url", ""))
+            num = item.get("number", 0)
+            is_pr = "pull_request" in item
+            path = f"{'pr' if is_pr else 'issue'}#{num}"
+            html_url = item.get("html_url", "")
+            title = item.get("title") or ""
+            body = item.get("body") or ""
+            assoc = str(item.get("author_association", "")).upper()
+            if args.skip_fixtures and is_likely_fixture(repo, title):
+                continue
+            n_comments = int(item.get("comments") or 0)
+            if 0 < n_comments <= 15 and len(comment_targets) < 15:
+                comment_targets.append((repo, num, is_pr))
+            if not args.all_authors and (
+                assoc not in EXTERNAL_ASSOCIATIONS or is_bot_author(item)
+            ):
+                continue
+            text = f"{title}\n\n{body}".strip()
+            if not text or len(text.encode("utf-8")) > args.max_bytes:
+                continue
+            if not is_mostly_english(text):
+                continue
+            sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+            exists = conn.execute(
+                "SELECT 1 FROM scanned_files WHERE repo = ? AND path = ? AND sha = ?",
+                (repo, path, sha),
+            ).fetchone()
+            if exists:
+                continue
+            extra_sig = "external_author" if assoc in EXTERNAL_ASSOCIATIONS else ""
+            pending.append((repo, path, sha, html_url, text, extra_sig))
+            if len(pending) >= args.max_files:
+                break
+        if pending or comment_targets:
+            break
+        print(f"[issues] Query {query!r} page {page}: 0 new issues/PRs; advancing.")
+
+    for repo, num, is_pr in comment_targets:
         if len(pending) >= args.max_files:
             break
+        kind_prefix = "pr" if is_pr else "issue"
+        for c in fetch_issue_comments(repo, num):
+            assoc = str(c.get("author_association", "")).upper()
+            if not args.all_authors and (
+                assoc not in EXTERNAL_ASSOCIATIONS or is_bot_author(c)
+            ):
+                continue
+            cbody = (c.get("body") or "").strip()
+            if (
+                not cbody
+                or len(cbody.encode("utf-8")) > args.max_bytes
+                or not is_mostly_english(cbody)
+            ):
+                continue
+            cid = c.get("id", 0)
+            cpath = f"{kind_prefix}#{num}/comment#{cid}"
+            csha = hashlib.sha256(cbody.encode("utf-8")).hexdigest()[:16]
+            if conn.execute(
+                "SELECT 1 FROM scanned_files WHERE repo = ? AND path = ? AND sha = ?",
+                (repo, cpath, csha),
+            ).fetchone():
+                continue
+            curl = c.get(
+                "html_url",
+                f"https://github.com/{repo}/issues/{num}#issuecomment-{cid}",
+            )
+            pending.append(
+                (repo, cpath, csha, curl, cbody, "external_author_comment")
+            )
+            if len(pending) >= args.max_files:
+                break
 
     if not pending:
-        print(f"[issues] Query {query!r} page {page}: 0 new issues/PRs to scan.")
         return 0
 
-    from promptscan.classifier import Classifier
-
-    clf = Classifier.load(str(args.model), device="cpu")
+    clf = get_clf()
     now = int(time.time())
     hit_count = 0
     for repo, path, sha, html_url, text, extra_sig in pending:
@@ -912,6 +1223,87 @@ def _scan_issues_mode(
     print(
         f"[issues] Query {query!r} page {page}: scanned {len(pending)} items, "
         f"found {hit_count} with hits (db: {args.db})."
+    )
+    return 0
+
+
+def _scan_code_mode(
+    conn: sqlite3.Connection,
+    args: argparse.Namespace,
+    mode: str,
+    query: str,
+    page: int,
+    get_clf,
+) -> int:
+    pending = []
+    for attempt in range(MAX_EMPTY_ADVANCES):
+        if attempt > 0:
+            query, page = next_query(conn, mode=mode)
+        per_page = min(max(args.max_files * 2, 30), 100)
+        items = search_github(query, page=page, per_page=per_page)
+        for item in items:
+            repo = item["repository"]["full_name"]
+            path = item["path"]
+            sha = item["sha"]
+            html_url = item["html_url"]
+            if mode == "hunt" and args.skip_fixtures and is_likely_fixture(repo, path):
+                continue
+            exists = conn.execute(
+                "SELECT 1 FROM scanned_files WHERE repo = ? AND path = ? AND sha = ?",
+                (repo, path, sha),
+            ).fetchone()
+            if exists:
+                continue
+            raw_url = raw_url_from_html(html_url)
+            if raw_url:
+                pending.append((repo, path, sha, html_url, raw_url))
+            if len(pending) >= args.max_files:
+                break
+        if pending:
+            break
+        print(f"[{mode}] Query {query!r} page {page}: 0 new files; advancing.")
+
+    if not pending:
+        return 0
+
+    texts = _fetch_many(
+        [raw_url for *_meta, raw_url in pending],
+        max_bytes=args.max_bytes,
+        workers=args.fetch_workers,
+        delay=args.delay,
+    )
+    english_only = args.english_only or mode == "hunt"
+    ready = [
+        (repo, path, sha, html_url, text)
+        for (repo, path, sha, html_url, _raw_url), text in zip(
+            pending, texts, strict=True
+        )
+        if text is not None and (not english_only or is_mostly_english(text))
+    ]
+    if not ready:
+        print(f"[{mode}] Query {query!r} page {page}: 0 readable English files.")
+        return 0
+
+    clf = get_clf()
+    hit_count = 0
+    now = int(time.time())
+    for repo, path, sha, html_url, text in ready:
+        hit_count += _record_item(
+            conn,
+            clf,
+            repo=repo,
+            path=path,
+            sha=sha,
+            html_url=html_url,
+            text=text,
+            mode=mode,
+            query=query,
+            now=now,
+        )
+
+    print(
+        f"[{mode}] Query {query!r} page {page}: scanned {len(ready)} files, "
+        f"found {hit_count} files with hits (db: {args.db})."
     )
     return 0
 
@@ -936,6 +1328,9 @@ def run_scan(args: argparse.Namespace) -> int:
         if args.export_advisories:
             export_advisories(conn, args.export_advisories)
         return 0
+    if args.merge_db:
+        merge_db(conn, args.merge_db)
+        return 0
     if args.export_parquet:
         export_verified(conn, args.export_parquet)
         return 0
@@ -949,75 +1344,60 @@ def run_scan(args: argparse.Namespace) -> int:
         print_summary(conn, alerts_only=False)
         return 0
 
-    load1 = os.getloadavg()[0]
-    if args.max_load > 0 and load1 > args.max_load:
-        print(f"Skipping scan: 1-min load {load1:.2f} > max_load {args.max_load:.2f}")
-        return 0
+    clf_box: list = []
 
-    mode = resolve_mode(conn, args.mode)
-    query, page = next_query(conn, mode=mode)
-    if mode == "issues":
-        return _scan_issues_mode(conn, args, query, page)
+    def get_clf():
+        if not clf_box:
+            from promptscan.classifier import Classifier
 
-    items = search_github(query, page=page, per_page=max(args.max_files * 2, 30))
-    pending = []
-    for item in items:
-        repo = item["repository"]["full_name"]
-        path = item["path"]
-        sha = item["sha"]
-        html_url = item["html_url"]
-        if mode == "hunt" and args.skip_fixtures and is_likely_fixture(repo, path):
-            continue
-        exists = conn.execute(
-            "SELECT 1 FROM scanned_files WHERE repo = ? AND path = ? AND sha = ?",
-            (repo, path, sha),
-        ).fetchone()
-        if exists:
-            continue
-        raw_url = raw_url_from_html(html_url)
-        if raw_url:
-            pending.append((repo, path, sha, html_url, raw_url))
-        if len(pending) >= args.max_files:
-            break
+            clf_box.append(Classifier.load(str(args.model), device=args.device))
+        return clf_box[0]
 
-    if not pending:
-        print(f"[{mode}] Query {query!r} page {page}: 0 new files to scan.")
-        return 0
-
-    from promptscan.classifier import Classifier
-
-    clf = Classifier.load(str(args.model), device="cpu")
-    scanned_count = 0
-    hit_count = 0
-    now = int(time.time())
-    english_only = args.english_only or mode == "hunt"
-
-    for repo, path, sha, html_url, raw_url in pending:
-        text = fetch_raw_text(raw_url, max_bytes=args.max_bytes)
-        if text is None:
-            continue
-        if english_only and not is_mostly_english(text):
-            continue
-        hit_count += _record_item(
-            conn,
-            clf,
-            repo=repo,
-            path=path,
-            sha=sha,
-            html_url=html_url,
-            text=text,
-            mode=mode,
-            query=query,
-            now=now,
-        )
-        scanned_count += 1
-        if args.delay > 0:
-            time.sleep(args.delay)
-
-    print(
-        f"[{mode}] Query {query!r} page {page}: scanned {scanned_count} files, "
-        f"found {hit_count} files with hits (db: {args.db})."
+    total_queries = max(1, int(args.queries_per_run))
+    deadline = (
+        time.monotonic() + float(args.max_minutes) * 60.0
+        if getattr(args, "max_minutes", 0) > 0
+        else None
     )
+    for q_num in range(total_queries):
+        if deadline is not None and time.monotonic() >= deadline:
+            print(
+                f"Reached --max-minutes {args.max_minutes:g} "
+                f"after {q_num}/{total_queries} queries; stopping cleanly."
+            )
+            return 0
+        load1 = os.getloadavg()[0]
+        if args.max_load > 0 and load1 > args.max_load:
+            print(
+                f"Skipping scan ({q_num}/{total_queries} done): "
+                f"1-min load {load1:.2f} > max_load {args.max_load:.2f}"
+            )
+            return 0
+
+        mode = resolve_mode(conn, args.mode)
+        query, page = next_query(conn, mode=mode)
+        try:
+            if mode == "issues":
+                _scan_issues_mode(conn, args, query, page, get_clf)
+            else:
+                _scan_code_mode(conn, args, mode, query, page, get_clf)
+        except RuntimeError as exc:
+            print(
+                f"[{mode}] Query {query!r} page {page} failed: {exc}",
+                file=sys.stderr,
+            )
+            if total_queries == 1:
+                raise
+            # Back off appropriately on HTTP 429 retry hints and 403 secondary limits.
+            err_s = str(exc)
+            m_retry = re.search(r"try again in (\d+(?:\.\d+)?)s", err_s)
+            if m_retry:
+                backoff = min(float(m_retry.group(1)) + 5.0, 260.0)
+            elif "(403)" in err_s or "(429)" in err_s:
+                backoff = 60.0
+            else:
+                backoff = 10.0
+            time.sleep(backoff)
     return 0
 
 
@@ -1029,12 +1409,39 @@ def main() -> int:
         "--mode",
         choices=("auto", "hunt", "issues", "baseline"),
         default="auto",
-        help="auto rotates hunt -> issues -> hunt -> baseline",
+        help="auto rotates issues/hunt with occasional baseline",
     )
     p.add_argument("--max-files", type=int, default=30)
+    p.add_argument(
+        "--queries-per-run",
+        type=int,
+        default=1,
+        help="number of search queries to run in one invocation (reuses loaded model)",
+    )
+    p.add_argument(
+        "--max-minutes",
+        type=float,
+        default=0.0,
+        help="optional wall-clock cap in minutes for multi-query runs (0 = unlimited)",
+    )
+    p.add_argument(
+        "--fetch-workers",
+        type=int,
+        default=12,
+        help="concurrent HTTP workers for fetching raw GitHub files",
+    )
+    p.add_argument(
+        "--device",
+        choices=("cpu", "cuda", "auto"),
+        default="cpu",
+        help=(
+            "inference device (default: cpu to avoid local GPU contention; "
+            "use cuda on Colab)"
+        ),
+    )
     p.add_argument("--max-bytes", type=int, default=100_000)
     p.add_argument("--max-load", type=float, default=6.0)
-    p.add_argument("--delay", type=float, default=0.5)
+    p.add_argument("--delay", type=float, default=0.0)
     p.add_argument(
         "--english-only",
         action="store_true",
@@ -1070,6 +1477,12 @@ def main() -> int:
         "--screenshot",
         default=None,
         help="screenshot filename or URL for public advisory",
+    )
+    p.add_argument(
+        "--merge-db",
+        type=Path,
+        default=None,
+        help="merge scanned_files and findings from another SQLite DB into --db",
     )
     p.add_argument(
         "--export-parquet",

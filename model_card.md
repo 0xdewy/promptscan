@@ -7,8 +7,12 @@ pipeline_tag: text-classification
 base_model: microsoft/deberta-v3-small
 tags:
 - prompt-injection
+- indirect-prompt-injection
+- llm-security
 - ai-safety
 - security
+- guardrails
+- mcp
 datasets:
 - deepset/prompt-injections
 - S-Labs/prompt-injection-dataset
@@ -24,6 +28,12 @@ An English DeBERTa-v3-small classifier for prompt injection in files and text
 read by AI agents. It uses one classifier with overlapping 512-token windows;
 the highest window score determines the document score. Hidden Unicode is a
 separate deterministic warning in the scanner.
+
+- **Live scanner & API:** [promptscan.dewy.ch](https://promptscan.dewy.ch)
+- **Interactive benchmarks (18 datasets, 29,892 rows):** [promptscan.dewy.ch/benchmarks](https://promptscan.dewy.ch/benchmarks)
+- **Verified wild GitHub advisories:** [promptscan.dewy.ch/advisories](https://promptscan.dewy.ch/advisories)
+- **Detector comparisons (vs LLM Guard, Meta Prompt Guard 2):** [promptscan.dewy.ch/articles](https://promptscan.dewy.ch/articles)
+- **CLI, GitHub Action & MCP server:** [github.com/0xdewy/promptscan](https://github.com/0xdewy/promptscan) (`uvx promptscan .`)
 
 ## Use
 
