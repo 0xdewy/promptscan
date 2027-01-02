@@ -299,14 +299,11 @@ AUTO_SCHEDULE = (
     "issues",
     "hunt",
     "issues",
-    "hunt",
-    "issues",
-    "baseline",
 )
-MAX_EMPTY_ADVANCES = 3
+MAX_EMPTY_ADVANCES = 2
 # Minimum spacing between GitHub Search API calls per bucket to stay under
 # GitHub's 10 req/min (code_search) and 30 req/min (issues search) limits.
-MIN_CODE_SEARCH_GAP = 7.0
+MIN_CODE_SEARCH_GAP = 10.0
 MIN_ISSUE_SEARCH_GAP = 4.0
 _LAST_SEARCH_TS: dict[str, float] = {}
 
@@ -318,6 +315,11 @@ PUBLIC_SEVERITIES = ("malicious", "prank")
 ALL_SEVERITIES = ("malicious", "prank", "test_fixture")
 ADVISORY_STATUSES = ("active", "fixed")
 MAX_SEARCH_PAGE = 10  # GitHub Search caps at 1,000 results (10 * 100)
+MAX_SEARCH_PAGE_BY_MODE = {
+    "baseline": MAX_SEARCH_PAGE,
+    "hunt": 3,
+    "issues": 2,
+}
 
 
 def is_likely_fixture(repo: str, path: str) -> bool:
@@ -574,10 +576,13 @@ def next_query(conn: sqlite3.Connection, mode: str = "baseline") -> tuple[str, i
         "SELECT query_idx, page FROM cursor WHERE id = ?", (cursor_id,)
     ).fetchone()
     q_idx, page = int(row[0]), int(row[1])
+    max_page = MAX_SEARCH_PAGE_BY_MODE.get(mode, MAX_SEARCH_PAGE)
+    if page > max_page:
+        page = 1
     query = pool[q_idx % len(pool)]
     next_q = (q_idx + 1) % len(pool)
     next_p = page + 1 if next_q == 0 else page
-    if next_p > MAX_SEARCH_PAGE:
+    if next_p > max_page:
         next_p = 1
     conn.execute(
         "UPDATE cursor SET query_idx = ?, page = ? WHERE id = ?",

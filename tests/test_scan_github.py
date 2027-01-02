@@ -115,7 +115,7 @@ def test_auto_mode_and_cursor_migration(tmp_path: Path):
     migrated = init_db(db_path)
     modes = [resolve_mode(migrated, "auto") for _ in range(len(AUTO_SCHEDULE))]
     assert modes == list(AUTO_SCHEDULE)
-    assert modes.count("baseline") == 1
+    assert "issues" in modes and "hunt" in modes
 
     assert is_bot_author({"user": {"login": "dependabot[bot]", "type": "Bot"}})
     assert is_bot_author({"user": {"login": "renovate[bot]", "type": "User"}})
